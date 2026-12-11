@@ -12,6 +12,7 @@ import { Search, Plus, Minus, X, ChevronDown, ChevronUp, Trash2, ArrowLeft, Came
 import { Html5Qrcode } from 'html5-qrcode';
 import { getTiendas } from '../../../services/tiendaService';
 import { getServicios } from '../../../services/servicioService';
+import { getServicioById } from '../../../services/servicioService';
 import { getCuentas } from '../../../services/cuentaService';
 import { createVenta } from '../../../services/ventaService';
 import { configService } from '../../../services/configService';
@@ -19,6 +20,10 @@ import jsPDF from 'jspdf';
 
 const VentasCreatePage = () => {
   const router = useRouter();
+  const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const productoId = searchParams.get('productoId');
+  const servicioId = searchParams.get('servicioId');
+  const tiendaId = searchParams.get('tiendaId');
   const { colors, isDark } = useTheme();
   const { user, ventaAccessLevels, priceChangePermissions, deudaManagePermissions, clienteManagePermissions } = useAuth();
   const { showToast } = useToast();
@@ -61,6 +66,7 @@ const VentasCreatePage = () => {
     nombreNegocio: '',
   });
   const [config, setConfig] = useState<any>({});
+  const [hasLoadedPreselectedProduct, setHasLoadedPreselectedProduct] = useState(false);
   const [showPriceEditModal, setShowPriceEditModal] = useState(false);
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [editingItemPrices, setEditingItemPrices] = useState({ cup: '', usd: '' });
@@ -294,6 +300,71 @@ const VentasCreatePage = () => {
            (userRole === 'económico' && clienteManagePermissions?.economico);
   };
 
+  const loadPreselectedProduct = async (servicioId: string) => {
+    if (hasLoadedPreselectedProduct) return;
+    
+    try {
+      const servicio = await getServicioById(servicioId);
+
+      // Find the tienda service for the selected tienda
+      const tiendaServicio = servicio.tiendas_servicio?.find(
+        (ts: any) => ts.id_tienda === selectedTienda.id_tienda
+      );
+
+      if (!tiendaServicio) {
+        showToast({ type: 'warning', message: 'El producto no está disponible en la tienda seleccionada' });
+        return;
+      }
+
+      // Build full image URL
+      let fullImageUrl = null;
+      if (servicio.producto?.imagen) {
+        const isBase64 = servicio.producto.imagen.startsWith('data:');
+        if (isBase64) {
+          fullImageUrl = servicio.producto.imagen;
+        } else {
+          const imagePath = servicio.producto.imagen.startsWith('/') ? servicio.producto.imagen : `/${servicio.producto.imagen}`;
+          const currentBaseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+          fullImageUrl = currentBaseUrl ? `${currentBaseUrl}${imagePath}` : servicio.producto.imagen;
+        }
+      }
+
+      // Get barcode code
+      const barcodeCode = servicio.codigos?.[0]?.codigo_barras_ean || '';
+
+      // Add the product to sale items
+      const newItem = {
+        id_servicio_tienda: tiendaServicio.id_servicio_tienda,
+        id_servicio: servicio.id_servicio,
+        codigo_barras_ean: barcodeCode,
+        nombre: servicio.nombre || 'Sin nombre',
+        imagen: fullImageUrl,
+        cantidad: 1,
+        precio_cup: parseFloat(tiendaServicio.precio_cup || 0),
+        precio_usd: parseFloat(tiendaServicio.precio_usd || 0),
+        precio_original_cup: parseFloat(tiendaServicio.precio_cup || 0),
+        precio_original_usd: parseFloat(tiendaServicio.precio_usd || 0),
+        esOferta: servicio.componentes?.length > 0,
+        componentes: [],
+      };
+
+      // If it's an offer, load components
+      if (newItem.esOferta && servicio.componentes?.length > 0) {
+        newItem.componentes = servicio.componentes.map((comp: any) => ({
+          nombre: comp.nombre || 'Componente',
+          cantidad: comp.Oferta?.cantidad || 1
+        }));
+      }
+
+      setSaleItems([newItem]);
+      setHasLoadedPreselectedProduct(true);
+      showToast({ type: 'success', message: 'Producto agregado a la venta' });
+    } catch (error) {
+      console.error('Error loading preselected product:', error);
+      showToast({ type: 'error', message: 'Error al cargar el producto' });
+    }
+  };
+
   // Load initial data
   useEffect(() => {
     loadInitialData();
@@ -301,6 +372,24 @@ const VentasCreatePage = () => {
     loadCuentas();
     loadClientes();
   }, []);
+
+  // Pre-select tienda if tiendaId is provided
+  useEffect(() => {
+    if (tiendaId && availableTiendas.length > 0) {
+      const tienda = availableTiendas.find(t => t.id_tienda === parseInt(tiendaId));
+      if (tienda) {
+        setSelectedTienda(tienda);
+        loadCuentaConfig(tienda.id_tienda);
+      }
+    }
+  }, [tiendaId, availableTiendas]);
+
+  // Load pre-selected product if both servicioId and selectedTienda are available
+  useEffect(() => {
+    if (servicioId && selectedTienda && !hasLoadedPreselectedProduct) {
+      loadPreselectedProduct(servicioId);
+    }
+  }, [servicioId, selectedTienda]);
 
   const loadConfig = async () => {
     try {

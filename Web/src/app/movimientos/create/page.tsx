@@ -11,11 +11,16 @@ import { Toast } from '../../../components/common/Toast';
 import { ArrowLeft, Plus, Trash2, ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { getTiendas } from '../../../services/tiendaService';
 import { getServicios } from '../../../services/servicioService';
+import { getProductoById } from '../../../services/productoService';
 import { createMovimiento } from '../../../services/movimientoService';
 import { configService } from '../../../services/configService';
 
 export default function MovimientoCreatePage() {
   const router = useRouter();
+  const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const productoId = searchParams.get('productoId');
+  const servicioId = searchParams.get('servicioId');
+  const tiendaId = searchParams.get('tiendaId');
   const { colors, isDark } = useTheme();
   const { user, movimientoAccessLevels, movimientoManagePermissions } = useAuth();
   const { showToast } = useToast();
@@ -32,6 +37,7 @@ export default function MovimientoCreatePage() {
   const [tiendaOrigenSearchText, setTiendaOrigenSearchText] = useState('');
   const [tiendaDestinoSearchText, setTiendaDestinoSearchText] = useState('');
   const [tipoMovimientoSearchText, setTipoMovimientoSearchText] = useState('');
+  const [hasLoadedPreselectedProduct, setHasLoadedPreselectedProduct] = useState(false);
 
   const predefinedMovimientoTypes = ['Transferencia', 'Ajuste', 'Devolucion'];
   const [customMovimientoTypes, setCustomMovimientoTypes] = useState<string[]>([]);
@@ -44,11 +50,12 @@ export default function MovimientoCreatePage() {
     id_tienda_destino: '',
     tienda_origen: null,
     tienda_destino: null,
-    movimientos: [],
+    movimientos: [] as any[],
   });
 
   const [movimientoItem, setMovimientoItem] = useState({
     id_servicio: '',
+    id_servicio_tienda: '',
     cantidad: '',
     nota: '',
     servicio_tienda: null,
@@ -84,6 +91,44 @@ export default function MovimientoCreatePage() {
     loadCustomMovimientoTypes();
   }, []);
 
+  const loadPreselectedProduct = async (productoId: string) => {
+    if (hasLoadedPreselectedProduct) return;
+    
+    try {
+      const producto = await getProductoById(productoId);
+      
+      // Find the tienda servicio for the selected tienda origen
+      const tiendaServicio = producto.tiendas_producto?.find(
+        (tp: any) => tp.id_tienda === parseInt(formData.id_tienda_origen)
+      );
+
+      if (!tiendaServicio) {
+        showToast({ type: 'warning', message: 'El producto no está disponible en la tienda de origen seleccionada' });
+        return;
+      }
+
+      // Add the product to movimientos
+      const newMovimientoItem = {
+        id_servicio: producto.id_producto,
+        servicio_tienda: tiendaServicio,
+        cantidad: 1,
+        nota: '',
+      };
+
+      setFormData(prev => ({
+        ...prev,
+        movimientos: [newMovimientoItem],
+      }));
+      
+      setServicioSearchText(producto.nombre || '');
+      setHasLoadedPreselectedProduct(true);
+      showToast({ type: 'success', message: 'Producto agregado al movimiento' });
+    } catch (error) {
+      console.error('Error loading preselected product:', error);
+      showToast({ type: 'error', message: 'Error al cargar el producto' });
+    }
+  };
+
   // Fetch tiendas
   useEffect(() => {
     const fetchTiendas = async () => {
@@ -97,9 +142,23 @@ export default function MovimientoCreatePage() {
     fetchTiendas();
   }, []);
 
-  // Preseleccionar tienda del usuario si solo puede gestionar su tienda
+  // Load pre-selected tienda and product if provided (priority over user tienda)
   useEffect(() => {
-    if (canManageOwnTienda && !canManageAllTiendas && userTiendaId && tiendas.length > 0) {
+    if (tiendaId && tiendas.length > 0) {
+      const tiendaOrigen = tiendas.find(t => t.id_tienda === parseInt(tiendaId));
+      if (tiendaOrigen) {
+        setFormData(prev => ({
+          ...prev,
+          id_tienda_origen: tiendaOrigen.id_tienda.toString(),
+          tienda_origen: tiendaOrigen,
+        }));
+      }
+    }
+  }, [tiendaId, tiendas]);
+
+  // Preseleccionar tienda del usuario si solo puede gestionar su tienda (only if no tiendaId provided)
+  useEffect(() => {
+    if (!tiendaId && canManageOwnTienda && !canManageAllTiendas && userTiendaId && tiendas.length > 0) {
       const tiendaUsuario = tiendas.find(t => t.id_tienda === userTiendaId);
       if (tiendaUsuario) {
         setFormData(prev => ({
@@ -109,7 +168,30 @@ export default function MovimientoCreatePage() {
         }));
       }
     }
-  }, [canManageOwnTienda, canManageAllTiendas, userTiendaId, tiendas]);
+  }, [tiendaId, canManageOwnTienda, canManageAllTiendas, userTiendaId, tiendas]);
+
+  // Load pre-selected product if provided (wait for productosOrigen to load)
+  useEffect(() => {
+    const idToUse = servicioId || productoId;
+    if (idToUse && productosOrigen.length > 0 && !hasLoadedPreselectedProduct) {
+      const productoEncontrado = productosOrigen.find(
+        p => p.servicio?.id_servicio === parseInt(idToUse) ||
+             p.servicio?.producto?.id_producto === parseInt(idToUse)
+      );
+      if (productoEncontrado) {
+        setMovimientoItem({
+          id_servicio: productoEncontrado.servicio?.id_servicio?.toString() || '',
+          id_servicio_tienda: productoEncontrado.id_servicio_tienda?.toString() || '',
+          cantidad: '1',
+          nota: '',
+          servicio_tienda: productoEncontrado,
+        });
+        setServicioSearchText(productoEncontrado.servicio?.nombre || '');
+        setHasLoadedPreselectedProduct(true);
+        showToast({ type: 'success', message: 'Producto pre-seleccionado cargado' });
+      }
+    }
+  }, [productoId, servicioId, productosOrigen]);
 
   // Fetch productos cuando cambia tienda origen
   useEffect(() => {
@@ -198,7 +280,7 @@ export default function MovimientoCreatePage() {
       servicio_tienda: movimientoItem.servicio_tienda,
     };
     setFormData(prev => ({ ...prev, movimientos: [...prev.movimientos, newItem] }));
-    setMovimientoItem({ cantidad: '', nota: '', id_servicio: '', servicio_tienda: null });
+    setMovimientoItem({ cantidad: '', nota: '', id_servicio: '', id_servicio_tienda: '', servicio_tienda: null });
   };
 
   const handleRemoveMovimientoItem = (index: number) => {

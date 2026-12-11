@@ -7,6 +7,16 @@ export interface Config {
     almacenero?: boolean;
     economico?: boolean;
   };
+  productoAccessLevels?: {
+    dependiente?: string;
+    almacenero?: string;
+    economico?: string;
+  };
+  productoManagePermissions?: {
+    dependiente?: boolean;
+    almacenero?: boolean;
+    economico?: boolean;
+  };
   entradaAccessLevels?: {
     dependiente?: string;
     almacenero?: string;
@@ -43,6 +53,36 @@ export interface Config {
     economico?: string;
   };
   ventaManagePermissions?: {
+    dependiente?: boolean;
+    almacenero?: boolean;
+    economico?: boolean;
+  };
+  movimientoAccessLevels?: {
+    dependiente?: string;
+    almacenero?: string;
+    economico?: string;
+  };
+  movimientoManagePermissions?: {
+    dependiente?: boolean;
+    almacenero?: boolean;
+    economico?: boolean;
+  };
+  deudaAccessLevels?: {
+    dependiente?: string;
+    almacenero?: string;
+    economico?: string;
+  };
+  deudaManagePermissions?: {
+    dependiente?: boolean;
+    almacenero?: boolean;
+    economico?: boolean;
+  };
+  clienteManagePermissions?: {
+    dependiente?: boolean;
+    almacenero?: boolean;
+    economico?: boolean;
+  };
+  deudaConfigPermissions?: {
     dependiente?: boolean;
     almacenero?: boolean;
     economico?: boolean;

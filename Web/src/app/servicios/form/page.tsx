@@ -42,7 +42,8 @@ export default function ServicioFormPage() {
 
   const id = searchParams.get('id');
   const mode = searchParams.get('mode') || 'add';
-  const isOferta = searchParams.get('isOferta') === 'true';
+  const isOfertaParam = searchParams.get('isOferta') === 'true';
+  const [isOferta, setIsOferta] = useState(isOfertaParam);
 
   const isViewMode = mode === 'view';
   const isEditMode = mode === 'edit';
@@ -254,6 +255,34 @@ export default function ServicioFormPage() {
         ? servicio.tiendas_servicio[0] 
         : null;
       
+      // Auto-fill general prices if all store prices are the same
+      let precioCupGeneral = servicio.precio_cup_general || null;
+      let precioUsdGeneral = servicio.precio_usd_general || null;
+      
+      if (servicio.tiendas_servicio && servicio.tiendas_servicio.length > 0) {
+        // Check if all precio_cup are the same
+        const allCupPrices = servicio.tiendas_servicio.map((t: any) => t.precio_cup);
+        const allCupSame = allCupPrices.every((price: number) => price === allCupPrices[0]);
+        
+        // Check if all precio_usd are the same
+        const allUsdPrices = servicio.tiendas_servicio.map((t: any) => t.precio_usd);
+        const allUsdSame = allUsdPrices.every((price: number) => price === allUsdPrices[0]);
+        
+        // Auto-fill if general prices are null and all store prices are the same
+        if (precioCupGeneral === null && allCupSame && allCupPrices[0] !== null && allCupPrices[0] !== 0) {
+          precioCupGeneral = allCupPrices[0];
+        }
+        if (precioUsdGeneral === null && allUsdSame && allUsdPrices[0] !== null && allUsdPrices[0] !== 0) {
+          precioUsdGeneral = allUsdPrices[0];
+        }
+      }
+      
+      // Check if service has components (is an offer)
+      const hasComponentes = servicio.componentes && servicio.componentes.length > 0;
+      if (hasComponentes) {
+        setIsOferta(true);
+      }
+
       setFormData({
         nombre: servicio.nombre || '',
         categoria: servicio.categoria || '',
@@ -261,16 +290,24 @@ export default function ServicioFormPage() {
         nota: servicio.nota || '',
         codigoList: servicio.codigos || [],
         servicioTiendaList: servicio.tiendas_servicio || [],
-        precio_cup_general: servicio.precio_cup_general || null,
-        precio_usd_general: servicio.precio_usd_general || null,
+        precio_cup_general: precioCupGeneral,
+        precio_usd_general: precioUsdGeneral,
         costo_cup_general: servicio.costo_cup_general ?? firstTienda?.costo_cup ?? null,
         costo_usd_general: servicio.costo_usd_general ?? firstTienda?.costo_usd ?? null,
-        ofertaList: servicio.componentes?.map((c: any) => ({
-          id_servicio_componente: c.id_servicio,
-          nombre: c.nombre,
-          categoria: c.categoria || '',
-          cantidad: c.oferta?.cantidad || c.cantidad || 1.0,
-        })) || [],
+        ofertaList: servicio.componentes?.map((c: any) => {
+          // Get cost data from the component's tiendas_servicio
+          const tiendasItem = c.tiendas_servicio || c.servicioTiendaList || [];
+          const firstTienda = tiendasItem[0];
+          
+          return {
+            id_servicio_componente: c.id_servicio,
+            nombre: c.nombre,
+            categoria: c.categoria || '',
+            cantidad: c.oferta?.cantidad || c.cantidad || 1.0,
+            costo_cup: firstTienda?.costo_cup || c.costo_cup || 0,
+            costo_usd: firstTienda?.costo_usd || c.costo_usd || 0,
+          };
+        }) || [],
       });
 
       if (servicio.codigos && servicio.codigos.length > 0) {
@@ -279,7 +316,7 @@ export default function ServicioFormPage() {
       if (servicio.tiendas_servicio && servicio.tiendas_servicio.length > 0) {
         setIsPricesExpanded(true);
       }
-      if (servicio.componentes && servicio.componentes.length > 0) {
+      if (hasComponentes) {
         setIsOfertaExpanded(true);
       }
     } catch (err: any) {
@@ -373,6 +410,36 @@ export default function ServicioFormPage() {
       }
     };
   }, [componenteSearchText]);
+
+  // Calculate total cost from oferta components
+  useEffect(() => {
+    if (isOferta && formData.ofertaList.length > 0) {
+      let totalCostoCup = 0;
+      let totalCostoUsd = 0;
+      
+      formData.ofertaList.forEach((componente: any) => {
+        const cantidad = parseFloat(componente.cantidad) || 1.0;
+        const costoCup = parseFloat(componente.costo_cup) || 0;
+        const costoUsd = parseFloat(componente.costo_usd) || 0;
+        
+        totalCostoCup += cantidad * costoCup;
+        totalCostoUsd += cantidad * costoUsd;
+      });
+      
+      setFormData(prev => ({
+        ...prev,
+        costo_cup_general: totalCostoCup,
+        costo_usd_general: totalCostoUsd,
+      }));
+    } else if (isOferta && formData.ofertaList.length === 0) {
+      // Reset costs if no components
+      setFormData(prev => ({
+        ...prev,
+        costo_cup_general: null,
+        costo_usd_general: null,
+      }));
+    }
+  }, [formData.ofertaList, isOferta]);
 
   const handleServicioNextPage = () => {
     if (serviciosPagination.currentPage < serviciosPagination.totalPages) {
@@ -597,11 +664,44 @@ export default function ServicioFormPage() {
     setFormData(prev => {
       const updatedList = prev.servicioTiendaList.map((item, i) => {
         if (i === index) {
-          return { ...item, [field]: parseFloat(value) || 0 };
+          const numValue = parseFloat(value) || 0;
+          let updatedItem = { ...item, [field]: numValue };
+          
+          // Auto-calculate the other currency based on exchange rate
+          if (exchangeRate && exchangeRate > 0) {
+            if (field === 'precio_cup') {
+              // Calculate USD from CUP
+              updatedItem.precio_usd = numValue / exchangeRate;
+            } else if (field === 'precio_usd') {
+              // Calculate CUP from USD
+              updatedItem.precio_cup = numValue * exchangeRate;
+            } else if (field === 'costo_cup') {
+              // Calculate USD from CUP
+              updatedItem.costo_usd = numValue / exchangeRate;
+            } else if (field === 'costo_usd') {
+              // Calculate CUP from USD
+              updatedItem.costo_cup = numValue * exchangeRate;
+            }
+          }
+          
+          return updatedItem;
         }
         return item;
       });
-      return { ...prev, servicioTiendaList: updatedList };
+      
+      // Update general price fields to reflect the modified store's prices for visual display
+      const modifiedItem = updatedList[index];
+      let updatedGeneral = { ...prev };
+      if (field === 'precio_cup' || field === 'precio_usd') {
+        updatedGeneral.precio_cup_general = modifiedItem.precio_cup;
+        updatedGeneral.precio_usd_general = modifiedItem.precio_usd;
+      }
+      if (field === 'costo_cup' || field === 'costo_usd') {
+        updatedGeneral.costo_cup_general = modifiedItem.costo_cup;
+        updatedGeneral.costo_usd_general = modifiedItem.costo_usd;
+      }
+      
+      return { ...updatedGeneral, servicioTiendaList: updatedList };
     });
   };
 
@@ -974,10 +1074,22 @@ export default function ServicioFormPage() {
                                       }}
                                       value={componente.cantidad}
                                       onChange={(e) => {
+                                        const value = e.target.value;
                                         setFormData(prev => ({
                                           ...prev,
                                           ofertaList: prev.ofertaList.map((c, i) => 
-                                            i === index ? { ...c, cantidad: parseFloat(e.target.value) || 1.0 } : c
+                                            i === index ? { ...c, cantidad: value === '' ? 1.0 : parseFloat(value) || 1.0 } : c
+                                          )
+                                        }));
+                                      }}
+                                      onFocus={(e) => {
+                                        e.target.select();
+                                      }}
+                                      onBlur={() => {
+                                        setFormData(prev => ({
+                                          ...prev,
+                                          ofertaList: prev.ofertaList.map((c, i) => 
+                                            i === index ? { ...c, cantidad: c.cantidad || 1.0 } : c
                                           )
                                         }));
                                       }}
@@ -1023,13 +1135,13 @@ export default function ServicioFormPage() {
                           <div className="flex justify-between text-sm mb-1">
                             <span style={{ color: colors.outline }}>Costo CUP:</span>
                             <span style={{ color: colors.onSurface }}>
-                              {formData.costo_cup_general !== null ? String(formData.costo_cup_general) : '0.00'}
+                              {typeof formData.costo_cup_general === 'number' ? formData.costo_cup_general.toFixed(2) : '0.00'}
                             </span>
                           </div>
                           <div className="flex justify-between text-sm">
                             <span style={{ color: colors.outline }}>Costo USD:</span>
                             <span style={{ color: colors.onSurface }}>
-                              {formData.costo_usd_general !== null ? String(formData.costo_usd_general) : '0.00'}
+                              {typeof formData.costo_usd_general === 'number' ? formData.costo_usd_general.toFixed(2) : '0.00'}
                             </span>
                           </div>
                         </div>

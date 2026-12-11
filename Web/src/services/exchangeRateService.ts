@@ -15,7 +15,16 @@ export interface ExchangeRates {
 export const exchangeRateService = {
   async getExchangeRates(): Promise<ExchangeRates> {
     try {
-      const response = await fetch(`${API_BASE_URL}/config/tasa-cambio`);
+      // Get token from localStorage
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+
+      const response = await fetch(`${API_BASE_URL}/config/tasa-cambio`, {
+        headers: {
+          'Authorization': token ? `Bearer ${token}` : '',
+          'Content-Type': 'application/json',
+        },
+      });
+
       if (!response.ok) {
         throw new Error('No se pudo obtener las tasas de cambio del servidor');
       }

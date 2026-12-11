@@ -9,7 +9,7 @@ import { useNavigationLoading } from '../../../../context/NavigationLoadingConte
 import { Header } from '../../../../components/layout/Header';
 import { Toast } from '../../../../components/common/Toast';
 import { createSalida, updateSalida, getSalidaById } from '../../../../services/salidaService';
-import { getProductos } from '../../../../services/productoService';
+import { getProductos, getProductoById } from '../../../../services/productoService';
 import { getTiendas } from '../../../../services/tiendaService';
 import { ChevronLeft, Save, X } from 'lucide-react';
 import { useResponsive } from '../../../../hooks/useResponsive';
@@ -49,6 +49,7 @@ export default function SalidaFormPage() {
   const id = params.id as string;
   const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const mode = searchParams.get('mode') || 'view';
+  const productoId = searchParams.get('productoId');
 
   const isViewMode = mode === 'view';
   const isEditMode = mode === 'edit';
@@ -71,11 +72,6 @@ export default function SalidaFormPage() {
   useEffect(() => {
     setNavigating(false);
   }, [setNavigating]);
-
-  useEffect(() => {
-    fetchTiendas();
-    loadCustomSalidaTypes();
-  }, []);
 
   const loadCustomSalidaTypes = async () => {
     try {
@@ -105,6 +101,33 @@ export default function SalidaFormPage() {
       console.error('Error saving custom salida type:', error);
     }
   };
+
+  const fetchProductoAndPreselect = async (productoId: string) => {
+    try {
+      const producto = await getProductoById(productoId);
+      
+      setFormData(prev => ({
+        ...prev,
+        producto: producto,
+      }));
+      
+      setProductoSearchText((producto.nombre || '').trimEnd());
+      setDisplayProductoName(producto.nombre || '');
+    } catch (error) {
+      console.error('Error fetching producto:', error);
+    }
+  };
+
+  useEffect(() => {
+    fetchTiendas();
+    loadCustomSalidaTypes();
+  }, []);
+
+  useEffect(() => {
+    if (productoId && isAddMode) {
+      fetchProductoAndPreselect(productoId);
+    }
+  }, [productoId, isAddMode]);
 
   useEffect(() => {
     const fetchCompleteSalida = async () => {

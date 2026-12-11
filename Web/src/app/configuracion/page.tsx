@@ -14,6 +14,32 @@ import { getTiendas } from '../../services/tiendaService';
 import { getCuentas } from '../../services/cuentaService';
 import { RefreshCw, Info, ChevronUp, ChevronDown, ChevronLeft, Plus, Package, Lock, Store, Globe, X, Settings, ArrowRightLeft, User, Users } from 'lucide-react';
 
+const AccessLevelSwitch = ({ value, onChange, colors }: { value: string; onChange: (level: string) => void; colors: any }) => {
+  const levels = [
+    { key: 'none', label: 'Sin acceso', icon: Lock },
+    { key: 'own_store', label: 'Mi tienda', icon: Store },
+    { key: 'all_stores', label: 'Todas', icon: Globe },
+  ];
+
+  return (
+    <div className="flex gap-2">
+      {levels.map((level) => (
+        <button
+          key={level.key}
+          className="w-10 h-10 rounded-lg flex items-center justify-center border-2 transition-colors hover:opacity-80"
+          style={{
+            backgroundColor: value === level.key ? colors.primary : 'transparent',
+            borderColor: value === level.key ? colors.primary : colors.outlineVariant,
+          }}
+          onClick={() => onChange(level.key)}
+        >
+          <level.icon size={20} color={value === level.key ? '#fff' : colors.outline} />
+        </button>
+      ))}
+    </div>
+  );
+};
+
 const DeudaClienteAccessLevelSwitch = ({ value, onChange, colors }: { value: string; onChange: (level: string) => void; colors: any }) => {
   const levels = [
     { key: 'none', label: 'No ver', icon: Lock },
@@ -61,7 +87,19 @@ export default function ConfiguracionPage() {
     almacenero: false,
     economico: false,
   });
+  const [productoAccessLevels, setProductoAccessLevels] = useState({
+    dependiente: 'none',
+    almacenero: 'none',
+    economico: 'none',
+  });
+  const [productoManagePermissions, setProductoManagePermissions] = useState({
+    dependiente: false,
+    almacenero: false,
+    economico: false,
+  });
   const [showPermissions, setShowPermissions] = useState(false);
+  const [showProductoPermissions, setShowProductoPermissions] = useState(false);
+  const [showProductoManage, setShowProductoManage] = useState(false);
   const [showEntradaConfig, setShowEntradaConfig] = useState(false);
   const [showEntradaPermissions, setShowEntradaPermissions] = useState(false);
   const [showSalidaPermissions, setShowSalidaPermissions] = useState(false);
@@ -207,6 +245,20 @@ export default function ConfiguracionPage() {
           dependiente: data.permissions.dependiente || false,
           almacenero: data.permissions.almacenero || false,
           economico: data.permissions.economico || false,
+        });
+      }
+      if (data.productoAccessLevels) {
+        setProductoAccessLevels({
+          dependiente: data.productoAccessLevels.dependiente || 'none',
+          almacenero: data.productoAccessLevels.almacenero || 'none',
+          economico: data.productoAccessLevels.economico || 'none',
+        });
+      }
+      if (data.productoManagePermissions) {
+        setProductoManagePermissions({
+          dependiente: data.productoManagePermissions.dependiente || false,
+          almacenero: data.productoManagePermissions.almacenero || false,
+          economico: data.productoManagePermissions.economico || false,
         });
       }
       if (data.entradaAccessLevels) {
@@ -381,6 +433,8 @@ export default function ConfiguracionPage() {
         ...config,
         cupToUsdRate: rate,
         permissions: permissions,
+        productoAccessLevels: productoAccessLevels,
+        productoManagePermissions: productoManagePermissions,
         entradaAccessLevels: entradaAccessLevels,
         salidaAccessLevels: salidaAccessLevels,
         operacionAccessLevels: operacionAccessLevels,
@@ -428,6 +482,59 @@ export default function ConfiguracionPage() {
     } catch (error) {
       showToast({ type: 'error', message: 'Error al actualizar permiso' });
       setPermissions(permissions);
+    }
+  };
+
+  const updateProductoAccessLevel = async (role: 'dependiente' | 'almacenero' | 'economico', level: string) => {
+    const newLevels = { ...productoAccessLevels, [role]: level };
+    setProductoAccessLevels(newLevels);
+
+    console.log('[Configuracion] Updating productoAccessLevel:', { role, level, newLevels });
+
+    try {
+      const updatedConfig = {
+        ...config,
+        productoAccessLevels: newLevels,
+      };
+      console.log('[Configuracion] Sending to server:', updatedConfig.productoAccessLevels);
+      await configService.updateConfig(updatedConfig);
+      setConfig(updatedConfig);
+      // Update localStorage to reflect changes immediately
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('appConfig', JSON.stringify(updatedConfig));
+        console.log('[Configuracion] Updated localStorage:', JSON.parse(localStorage.getItem('appConfig') || '{}').productoAccessLevels);
+        // Dispatch custom event to notify AuthContext
+        window.dispatchEvent(new Event('configUpdated'));
+      }
+      showToast({ type: 'success', message: 'Nivel de acceso actualizado correctamente' });
+    } catch (error) {
+      console.error('[Configuracion] Error updating:', error);
+      showToast({ type: 'error', message: 'Error al actualizar nivel de acceso' });
+      setProductoAccessLevels(productoAccessLevels);
+    }
+  };
+
+  const toggleProductoManagePermission = async (role: 'dependiente' | 'almacenero' | 'economico') => {
+    const newPermissions = { ...productoManagePermissions, [role]: !productoManagePermissions[role] };
+    setProductoManagePermissions(newPermissions);
+
+    try {
+      const updatedConfig = {
+        ...config,
+        productoManagePermissions: newPermissions,
+      };
+      await configService.updateConfig(updatedConfig);
+      setConfig(updatedConfig);
+      // Update localStorage to reflect changes immediately
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('appConfig', JSON.stringify(updatedConfig));
+        // Dispatch custom event to notify AuthContext
+        window.dispatchEvent(new Event('configUpdated'));
+      }
+      showToast({ type: 'success', message: 'Permiso de gestión actualizado correctamente' });
+    } catch (error) {
+      showToast({ type: 'error', message: 'Error al actualizar permiso de gestión' });
+      setProductoManagePermissions(productoManagePermissions);
     }
   };
 
@@ -1113,14 +1220,14 @@ export default function ConfiguracionPage() {
               </div>
 
               {/* Permisos de Productos y Servicios */}
-              <div 
+              <div
                 className="rounded-2xl p-5 mb-6 shadow-lg"
                 style={{ backgroundColor: colors.surface }}
               >
                 <div className="flex justify-between items-center mb-4">
                   <div className="flex items-center gap-2">
-                    <Package size={20} style={{ color: colors.primary }} />
-                    <h2 
+                    <Package size={20} style={{ color: isDarkMode ? '#fff' : colors.onSurface }} />
+                    <h2
                       className="text-lg font-bold"
                       style={{ color: colors.onSurface, fontFamily: 'Hanken Grotesk, sans-serif' }}
                     >
@@ -1129,107 +1236,182 @@ export default function ConfiguracionPage() {
                   </div>
                   <button
                     className="w-8 h-8 rounded-lg flex items-center justify-center border-2 transition-colors hover:opacity-80"
-                    style={{ 
+                    style={{
                       backgroundColor: isDarkMode ? colors.primaryContainer : '#E3F2FD',
-                      borderColor: colors.primary 
+                      borderColor: colors.primary
                     }}
-                    onClick={() => setShowPermissions(!showPermissions)}
+                    onClick={() => setShowProductoPermissions(!showProductoPermissions)}
                   >
-                    {showPermissions ? <ChevronUp size={18} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} /> : <ChevronDown size={18} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} />}
+                    {showProductoPermissions ? <ChevronUp size={18} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} /> : <ChevronDown size={18} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} />}
                   </button>
                 </div>
 
-                {showPermissions && (
+                {showProductoPermissions && (
                   <>
                     <p className="text-sm mb-4" style={{ color: colors.outline }}>
-                      Configura qué roles pueden ver productos y servicios de otras tiendas
+                      Configura el nivel de acceso a productos y servicios para cada rol
                     </p>
 
-                    <div className="space-y-4">
-                      <div className="flex justify-between items-center p-3 rounded-lg" style={{ backgroundColor: colors.background }}>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium" style={{ color: colors.onSurface }}>Dependiente</span>
-                          <button
-                            className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
-                            style={{ backgroundColor: colors.primary, color: '#fff' }}
-                            title="Cuando está activo, los usuarios con rol Dependiente pueden ver productos y servicios de todas las tiendas, no solo la suya."
-                          >
-                            !
-                          </button>
-                        </div>
-                        <button
-                          className={`relative w-14 h-8 rounded-full transition-colors duration-200`}
-                          style={{
-                            backgroundColor: permissions.dependiente ? colors.primary : colors.outlineVariant,
-                          }}
-                          onClick={() => togglePermission('dependiente')}
-                        >
-                          <div 
-                            className={`absolute top-1 left-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform duration-200`}
-                            style={{
-                              transform: permissions.dependiente ? 'translateX(24px)' : 'translateX(0)',
-                              backgroundColor: permissions.dependiente ? '#fff' : colors.outline,
-                            }}
-                          />
-                        </button>
+                    <div className="mb-4 p-3 rounded-lg" style={{ backgroundColor: colors.background }}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <Lock size={16} style={{ color: colors.outline }} />
+                        <span className="text-sm" style={{ color: colors.outline }}><strong>Sin acceso:</strong> No puede ver la pantalla de Productos/Servicios ni ningún producto del sistema</span>
                       </div>
-
-                      <div className="flex justify-between items-center p-3 rounded-lg" style={{ backgroundColor: colors.background }}>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium" style={{ color: colors.onSurface }}>Almacenero</span>
-                          <button
-                            className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
-                            style={{ backgroundColor: colors.primary, color: '#fff' }}
-                            title="Cuando está activo, los usuarios con rol Almacenero pueden ver productos y servicios de todas las tiendas, no solo la suya."
-                          >
-                            !
-                          </button>
-                        </div>
-                        <button
-                          className={`relative w-14 h-8 rounded-full transition-colors duration-200`}
-                          style={{
-                            backgroundColor: permissions.almacenero ? colors.primary : colors.outlineVariant,
-                          }}
-                          onClick={() => togglePermission('almacenero')}
-                        >
-                          <div 
-                            className={`absolute top-1 left-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform duration-200`}
-                            style={{
-                              transform: permissions.almacenero ? 'translateX(24px)' : 'translateX(0)',
-                              backgroundColor: permissions.almacenero ? '#fff' : colors.outline,
-                            }}
-                          />
-                        </button>
+                      <div className="flex items-center gap-2 mb-2">
+                        <Store size={16} style={{ color: colors.outline }} />
+                        <span className="text-sm" style={{ color: colors.outline }}><strong>Mi tienda:</strong> Puede ver la pantalla de Productos/Servicios pero solo los de su tienda</span>
                       </div>
-
-                      <div className="flex justify-between items-center p-3 rounded-lg" style={{ backgroundColor: colors.background }}>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium" style={{ color: colors.onSurface }}>Económico</span>
-                          <button
-                            className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
-                            style={{ backgroundColor: colors.primary, color: '#fff' }}
-                            title="Cuando está activo, los usuarios con rol Económico pueden ver productos y servicios de todas las tiendas, no solo la suya."
-                          >
-                            !
-                          </button>
-                        </div>
-                        <button
-                          className={`relative w-14 h-8 rounded-full transition-colors duration-200`}
-                          style={{
-                            backgroundColor: permissions.economico ? colors.primary : colors.outlineVariant,
-                          }}
-                          onClick={() => togglePermission('economico')}
-                        >
-                          <div 
-                            className={`absolute top-1 left-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform duration-200`}
-                            style={{
-                              transform: permissions.economico ? 'translateX(24px)' : 'translateX(0)',
-                              backgroundColor: permissions.economico ? '#fff' : colors.outline,
-                            }}
-                          />
-                        </button>
+                      <div className="flex items-center gap-2">
+                        <Globe size={16} style={{ color: colors.outline }} />
+                        <span className="text-sm" style={{ color: colors.outline }}><strong>Todas las tiendas:</strong> Puede ver la pantalla de Productos/Servicios y los de todas las tiendas</span>
                       </div>
                     </div>
+
+                    <div className="space-y-4">
+                      {['dependiente', 'almacenero', 'economico'].map((role) => (
+                        <div key={role} className="flex justify-between items-center p-3 rounded-lg" style={{ backgroundColor: colors.background }}>
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium" style={{ color: colors.onSurface, textTransform: 'capitalize' }}>{role}</span>
+                            <button
+                              className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
+                              style={{ backgroundColor: colors.primary, color: '#fff' }}
+                              onClick={() => setInfoModal({
+                                title: `Acceso a Productos - ${role}`,
+                                content: 'Define si los usuarios con rol ' + role + ' no tienen acceso a productos, solo pueden ver los de su tienda, o pueden ver los de todas las tiendas.'
+                              })}
+                            >
+                              !
+                            </button>
+                          </div>
+                          <AccessLevelSwitch
+                            value={productoAccessLevels[role as keyof typeof productoAccessLevels]}
+                            onChange={(level) => updateProductoAccessLevel(role as 'dependiente' | 'almacenero' | 'economico', level)}
+                            colors={colors}
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    {(productoAccessLevels.dependiente !== 'none' || productoAccessLevels.almacenero !== 'none' || productoAccessLevels.economico !== 'none') && (
+                      <div className="mt-4 p-4 rounded-lg" style={{ backgroundColor: colors.background }}>
+                        <div className="flex justify-between items-center mb-3">
+                          <h3 className="font-semibold" style={{ color: colors.onSurface }}>Gestión de Productos y Servicios</h3>
+                          <button
+                            className="w-8 h-8 rounded-lg flex items-center justify-center border-2 transition-colors hover:opacity-80"
+                            style={{
+                              backgroundColor: isDarkMode ? colors.primaryContainer : '#E3F2FD',
+                              borderColor: colors.primary
+                            }}
+                            onClick={() => setShowProductoManage(!showProductoManage)}
+                          >
+                            {showProductoManage ? <ChevronUp size={16} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} /> : <ChevronDown size={16} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} />}
+                          </button>
+                        </div>
+                        {showProductoManage && (
+                          <>
+                            <p className="text-sm mb-3" style={{ color: colors.outline }}>
+                              Configura qué roles pueden crear, editar y eliminar productos y servicios (solo visible para roles con acceso)
+                            </p>
+                            {productoAccessLevels.dependiente !== 'none' && (
+                              <div className="flex justify-between items-center p-3 rounded-lg mb-2" style={{ backgroundColor: colors.surface }}>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-medium" style={{ color: colors.onSurface }}>Dependiente</span>
+                                  <button
+                                    className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
+                                    style={{ backgroundColor: colors.primary, color: '#fff' }}
+                                    onClick={() => setInfoModal({
+                                      title: 'Gestión Productos - Dependiente',
+                                      content: 'Cuando está activo, los usuarios con rol Dependiente pueden crear, editar y eliminar productos y servicios. Cuando está desactivado, solo pueden ver la información sin poder modificarla.'
+                                    })}
+                                  >
+                                    !
+                                  </button>
+                                </div>
+                                <button
+                                  className={`relative w-14 h-8 rounded-full transition-colors duration-200`}
+                                  style={{
+                                    backgroundColor: productoManagePermissions.dependiente ? colors.primary : colors.outlineVariant,
+                                  }}
+                                  onClick={() => toggleProductoManagePermission('dependiente')}
+                                >
+                                  <div
+                                    className={`absolute top-1 left-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform duration-200`}
+                                    style={{
+                                      transform: productoManagePermissions.dependiente ? 'translateX(24px)' : 'translateX(0)',
+                                      backgroundColor: productoManagePermissions.dependiente ? '#fff' : colors.outline,
+                                    }}
+                                  />
+                                </button>
+                              </div>
+                            )}
+                            {productoAccessLevels.almacenero !== 'none' && (
+                              <div className="flex justify-between items-center p-3 rounded-lg mb-2" style={{ backgroundColor: colors.surface }}>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-medium" style={{ color: colors.onSurface }}>Almacenero</span>
+                                  <button
+                                    className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
+                                    style={{ backgroundColor: colors.primary, color: '#fff' }}
+                                    onClick={() => setInfoModal({
+                                      title: 'Gestión Productos - Almacenero',
+                                      content: 'Cuando está activo, los usuarios con rol Almacenero pueden crear, editar y eliminar productos y servicios. Cuando está desactivado, solo pueden ver la información sin poder modificarla.'
+                                    })}
+                                  >
+                                    !
+                                  </button>
+                                </div>
+                                <button
+                                  className={`relative w-14 h-8 rounded-full transition-colors duration-200`}
+                                  style={{
+                                    backgroundColor: productoManagePermissions.almacenero ? colors.primary : colors.outlineVariant,
+                                  }}
+                                  onClick={() => toggleProductoManagePermission('almacenero')}
+                                >
+                                  <div
+                                    className={`absolute top-1 left-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform duration-200`}
+                                    style={{
+                                      transform: productoManagePermissions.almacenero ? 'translateX(24px)' : 'translateX(0)',
+                                      backgroundColor: productoManagePermissions.almacenero ? '#fff' : colors.outline,
+                                    }}
+                                  />
+                                </button>
+                              </div>
+                            )}
+                            {productoAccessLevels.economico !== 'none' && (
+                              <div className="flex justify-between items-center p-3 rounded-lg" style={{ backgroundColor: colors.surface }}>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-medium" style={{ color: colors.onSurface }}>Económico</span>
+                                  <button
+                                    className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
+                                    style={{ backgroundColor: colors.primary, color: '#fff' }}
+                                    onClick={() => setInfoModal({
+                                      title: 'Gestión Productos - Económico',
+                                      content: 'Cuando está activo, los usuarios con rol Económico pueden crear, editar y eliminar productos y servicios. Cuando está desactivado, solo pueden ver la información sin poder modificarla.'
+                                    })}
+                                  >
+                                    !
+                                  </button>
+                                </div>
+                                <button
+                                  className={`relative w-14 h-8 rounded-full transition-colors duration-200`}
+                                  style={{
+                                    backgroundColor: productoManagePermissions.economico ? colors.primary : colors.outlineVariant,
+                                  }}
+                                  onClick={() => toggleProductoManagePermission('economico')}
+                                >
+                                  <div
+                                    className={`absolute top-1 left-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform duration-200`}
+                                    style={{
+                                      transform: productoManagePermissions.economico ? 'translateX(24px)' : 'translateX(0)',
+                                      backgroundColor: productoManagePermissions.economico ? '#fff' : colors.outline,
+                                    }}
+                                  />
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>

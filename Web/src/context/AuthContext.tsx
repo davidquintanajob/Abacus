@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { createContext, useState, useContext, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import api from '../lib/api';
 
@@ -14,8 +14,34 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
 
+  // Log when config changes
+  useEffect(() => {
+    if (config) {
+      console.log('[AuthContext] Config changed, productoAccessLevels:', config.productoAccessLevels);
+    }
+  }, [config]);
+
   useEffect(() => {
     checkAuth();
+
+    // Listen for config updates from configuracion page
+    const handleConfigUpdate = () => {
+      console.log('[AuthContext] configUpdated event received');
+      const storedConfig = localStorage.getItem('appConfig');
+      if (storedConfig) {
+        const parsedConfig = JSON.parse(storedConfig);
+        console.log('[AuthContext] Updating config:', parsedConfig);
+        console.log('[AuthContext] productoAccessLevels in new config:', parsedConfig.productoAccessLevels);
+        setConfig(parsedConfig);
+        console.log('[AuthContext] Config state updated');
+      }
+    };
+
+    window.addEventListener('configUpdated', handleConfigUpdate);
+
+    return () => {
+      window.removeEventListener('configUpdated', handleConfigUpdate);
+    };
   }, []);
 
   useEffect(() => {
@@ -33,6 +59,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         const storedToken = localStorage.getItem('token');
         const storedUser = localStorage.getItem('user');
         const storedConfig = localStorage.getItem('appConfig');
+
+        console.log('[AuthContext] checkAuth - storedConfig:', storedConfig ? JSON.parse(storedConfig).productoAccessLevels : 'null');
 
         // Limpiar datos si el token está vacío o es null
         if (!storedToken || storedToken === 'null' || storedToken === 'undefined') {
@@ -85,7 +113,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       });
 
       const { usuario, token: newToken } = response.data;
-      
+
       if (usuario.estado === 'Inactivo' || usuario.activo === false) {
         return {
           success: false,
@@ -93,16 +121,28 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           code: 403,
         };
       }
-      
+
       setUser(usuario);
       setToken(newToken);
       setIsOfflineMode(false);
-      
+
       if (typeof window !== 'undefined') {
         localStorage.setItem('token', newToken);
         localStorage.setItem('user', JSON.stringify(usuario));
       }
-      
+
+      // Load config from server after login (like APK does)
+      try {
+        const configResponse = await api.get('/config');
+        const configData = configResponse.data;
+        setConfig(configData);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('appConfig', JSON.stringify(configData));
+        }
+      } catch (configError) {
+        console.error('[AuthContext] Error loading config after login:', configError);
+      }
+
       return { success: true };
     } catch (error: any) {
       return {
@@ -130,7 +170,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
-  const value = {
+  const productoAccessLevelsValue = useMemo(() => config?.productoAccessLevels || {
+    dependiente: 'none',
+    almacenero: 'none',
+    economico: 'none',
+  }, [config?.productoAccessLevels]);
+
+  // Log what's being exposed in the context
+  useEffect(() => {
+    console.log('[AuthContext] productoAccessLevels exposed in context:', productoAccessLevelsValue);
+  }, [productoAccessLevelsValue]);
+
+  const value = useMemo(() => ({
     user,
     token,
     config,
@@ -141,6 +192,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     isOfflineMode,
     setOfflineMode: setIsOfflineMode,
     permissions: config?.permissions || {
+      dependiente: false,
+      almacenero: false,
+      economico: false,
+    },
+    productoAccessLevels: productoAccessLevelsValue,
+    productoManagePermissions: config?.productoManagePermissions || {
       dependiente: false,
       almacenero: false,
       economico: false,
@@ -215,7 +272,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       almacenero: false,
       economico: false,
     },
-  };
+  }), [user, token, config, isLoading, isOfflineMode, productoAccessLevelsValue]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

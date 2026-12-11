@@ -149,3 +149,29 @@ export const getProductosEnAlerta = async (idTienda?: string | number) => {
     throw err;
   }
 };
+
+export const getCategorias = async () => {
+  try {
+    // Get all products to extract unique categories
+    const response = await api.get('/producto/filter?limit=10000&page=1');
+    const productos = response.data?.data || [];
+    
+    // Extract unique categories
+    const categorias = productos
+      .map((p: any) => p.categoria)
+      .filter((cat: any) => cat && cat.trim() !== '');
+    
+    // Remove duplicates
+    const uniqueCategorias = Array.from(new Set(categorias));
+    
+    return uniqueCategorias;
+  } catch (error: any) {
+    const errorMessage = error.response?.data?.errors?.[0] ||
+                        error.response?.data?.message ||
+                        error.message ||
+                        'Error al obtener categorías';
+    const err = new Error(errorMessage) as ApiError;
+    err.code = error.response?.status ?? error.code ?? null;
+    throw err;
+  }
+};

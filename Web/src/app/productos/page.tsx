@@ -39,13 +39,18 @@ import {
 export default function ProductosPage() {
   const router = useRouter();
   const { colors, isDark, toggleTheme } = useTheme();
-  const { token, user } = useAuth();
+  const { token, user, productoAccessLevels } = useAuth();
   const { viewMode, toggleViewMode } = useViewMode();
   const { toast, showToast, hideToast } = useToast();
   const { showConfirmDialog, hideConfirmDialog } = useConfirmDialog();
   const { setLoading: setNavigating } = useNavigationLoading();
   const { isMobile, isTablet, isDesktop } = useResponsive();
   const sidebarNavRef = useRef<any>(null);
+
+  // Log when productoAccessLevels changes
+  useEffect(() => {
+    console.log('[ProductosPage] productoAccessLevels from AuthContext:', productoAccessLevels);
+  }, [productoAccessLevels]);
 
   // Reset navigation loading state when page loads
   useEffect(() => {
@@ -104,11 +109,37 @@ export default function ProductosPage() {
   const canEdit = isAdmin;
   const permissions = user?.permissions || {};
 
-  const canViewAllStores = 
-    isAdmin ||
-    (user?.rol?.toLowerCase() === 'dependiente' && permissions?.dependiente) ||
-    (user?.rol?.toLowerCase() === 'almacenero' && permissions?.almacenero) ||
-    (user?.rol?.toLowerCase() === 'económico' && permissions?.economico);
+  const [canViewAllStores, setCanViewAllStores] = useState(isAdmin);
+
+  // Recalculate canViewAllStores when user or productoAccessLevels changes
+  useEffect(() => {
+    const role = user?.rol?.toLowerCase();
+    const newCanViewAllStores = isAdmin ||
+      (role === 'dependiente' && productoAccessLevels?.dependiente === 'all_stores') ||
+      (role === 'almacenero' && productoAccessLevels?.almacenero === 'all_stores') ||
+      (role === 'económico' && productoAccessLevels?.economico === 'all_stores');
+
+    console.log('[ProductosPage] Recalculating canViewAllStores:', {
+      userRole: user?.rol,
+      roleLower: role,
+      productoAccessLevels,
+      dependienteLevel: productoAccessLevels?.dependiente,
+      almaceneroLevel: productoAccessLevels?.almacenero,
+      economicoLevel: productoAccessLevels?.economico,
+      newCanViewAllStores,
+      isAdmin,
+      checks: {
+        isAdminCheck: isAdmin,
+        dependienteCheck: role === 'dependiente' && productoAccessLevels?.dependiente === 'all_stores',
+        almaceneroCheck: role === 'almacenero' && productoAccessLevels?.almacenero === 'all_stores',
+        economicoCheck: role === 'económico' && productoAccessLevels?.economico === 'all_stores'
+      }
+    });
+
+    setCanViewAllStores(newCanViewAllStores);
+    // Force re-fetch tiendas when permissions change (reset flag only)
+    setHasLoadedAllTiendas(false);
+  }, [user?.rol, productoAccessLevels, isAdmin]);
 
   useEffect(() => {
     // Use API URL from environment or config service
@@ -215,16 +246,35 @@ export default function ProductosPage() {
     try {
       setIsLoadingTiendas(true);
       let allTiendas = [];
-      
-      if (canViewAllStores) {
-        const data = await getTiendas({}, 1, 1000);
-        allTiendas = data.data || [];
-      } else if (user?.id_tienda) {
-        // Only show user's store
-        allTiendas = tiendas.filter(t => t.id_tienda === user.id_tienda);
+
+      // Always fetch all tiendas from API
+      const data = await getTiendas({}, 1, 1000);
+      allTiendas = data.data || [];
+
+      console.log('[ProductosPage] fetchTiendas - Before filter:', {
+        allTiendasCount: allTiendas.length,
+        userIdTienda: user?.id_tienda,
+        canViewAllStores
+      });
+
+      // If user has a tienda, filter based on canViewAllStores
+      if (user?.id_tienda) {
+        if (canViewAllStores) {
+          // Show all stores in dropdown
+          console.log('[ProductosPage] fetchTiendas - Showing all stores');
+          setTiendas(allTiendas);
+        } else {
+          // Show only user's store
+          const userTienda = allTiendas.find((t: any) => t.id_tienda === user.id_tienda);
+          console.log('[ProductosPage] fetchTiendas - Showing only user store:', userTienda);
+          setTiendas(userTienda ? [userTienda] : []);
+        }
+      } else {
+        // No user tienda, show all
+        console.log('[ProductosPage] fetchTiendas - No user tienda, showing all');
+        setTiendas(allTiendas);
       }
-      
-      setTiendas(allTiendas);
+
       setHasLoadedAllTiendas(true);
     } catch (err) {
       console.error('Error fetching tiendas:', err);
@@ -1341,6 +1391,12 @@ export default function ProductosPage() {
                         fontFamily: 'Inter, sans-serif'
                       }}
                       onClick={() => {
+                        console.log('[ProductosPage] Tienda dropdown clicked:', {
+                          canViewAllStores,
+                          showTiendaDropdown,
+                          hasLoadedAllTiendas,
+                          isLoadingTiendas
+                        });
                         if (canViewAllStores) {
                           setShowTiendaDropdown(!showTiendaDropdown);
                           if (!hasLoadedAllTiendas && !isLoadingTiendas) {
@@ -1668,6 +1724,12 @@ export default function ProductosPage() {
                       fontFamily: 'Inter, sans-serif'
                     }}
                     onClick={() => {
+                      console.log('[ProductosPage] Table Tienda dropdown clicked:', {
+                        canViewAllStores,
+                        showTiendaDropdown,
+                        hasLoadedAllTiendas,
+                        isLoadingTiendas
+                      });
                       if (canViewAllStores) {
                         setShowTiendaDropdown(!showTiendaDropdown);
                         if (!hasLoadedAllTiendas && !isLoadingTiendas) {

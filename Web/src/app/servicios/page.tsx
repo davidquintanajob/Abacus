@@ -34,7 +34,7 @@ import {
 export default function ServiciosPage() {
   const router = useRouter();
   const { colors, isDark, toggleTheme } = useTheme();
-  const { token, user } = useAuth();
+  const { token, user, productoAccessLevels } = useAuth();
   const { viewMode, toggleViewMode } = useViewMode();
   const { toast, showToast, hideToast } = useToast();
   const { showConfirmDialog, hideConfirmDialog } = useConfirmDialog();
@@ -69,19 +69,64 @@ export default function ServiciosPage() {
   const isDarkMode = typeof isDark === 'boolean' ? isDark : isDark === 'true';
   const isAdmin = user?.rol === 'Administrador';
 
+  const [canViewAllStores, setCanViewAllStores] = useState(isAdmin);
+
+  // Recalculate canViewAllStores when user or productoAccessLevels changes
+  useEffect(() => {
+    const role = user?.rol?.toLowerCase();
+    const newCanViewAllStores = isAdmin ||
+      (role === 'dependiente' && productoAccessLevels?.dependiente === 'all_stores') ||
+      (role === 'almacenero' && productoAccessLevels?.almacenero === 'all_stores') ||
+      (role === 'económico' && productoAccessLevels?.economico === 'all_stores');
+
+    console.log('[ServiciosPage] Recalculating canViewAllStores:', {
+      userRole: user?.rol,
+      productoAccessLevels,
+      newCanViewAllStores,
+      isAdmin
+    });
+
+    setCanViewAllStores(newCanViewAllStores);
+  }, [user?.rol, productoAccessLevels, isAdmin]);
+
   useEffect(() => {
     fetchTiendas();
-    // Auto-load user's tienda if available
-    if (user?.id_tienda) {
+    // Auto-load user's tienda if available and user cannot view all stores
+    if (user?.id_tienda && !canViewAllStores) {
       setFilters(prev => ({ ...prev, id_tienda: user.id_tienda.toString() }));
     }
     fetchServicios();
-  }, [pagination.currentPage]);
+  }, [pagination.currentPage, canViewAllStores]);
 
   const fetchTiendas = async () => {
     try {
+      // Always fetch all tiendas from API
       const data = await getTiendas({}, 1, 1000);
-      setTiendas(data.data || []);
+      let allTiendas = data.data || [];
+
+      console.log('[ServiciosPage] fetchTiendas - Before filter:', {
+        allTiendasCount: allTiendas.length,
+        canViewAllStores,
+        userIdTienda: user?.id_tienda
+      });
+
+      // If user has a tienda, filter based on canViewAllStores
+      if (user?.id_tienda) {
+        if (canViewAllStores) {
+          // Show all stores in dropdown
+          console.log('[ServiciosPage] fetchTiendas - Showing all stores');
+          setTiendas(allTiendas);
+        } else {
+          // Show only user's store
+          const userTienda = allTiendas.find((t: any) => t.id_tienda === user.id_tienda);
+          console.log('[ServiciosPage] fetchTiendas - Showing only user store:', userTienda);
+          setTiendas(userTienda ? [userTienda] : []);
+        }
+      } else {
+        // No user tienda, show all
+        console.log('[ServiciosPage] fetchTiendas - No user tienda, showing all');
+        setTiendas(allTiendas);
+      }
     } catch (err) {
       console.error('Error fetching tiendas:', err);
     }
@@ -93,8 +138,16 @@ export default function ServiciosPage() {
       setError(null);
 
       const data = await getServicios(filters, pagination.currentPage, pagination.limit);
+      let servicios = data.data || [];
 
-      setServicios(data.data || []);
+      // Apply store visibility permissions
+      if (!canViewAllStores && user?.id_tienda) {
+        servicios = servicios.filter((s: any) => {
+          return s.tiendas_servicio?.some((ts: any) => ts.id_tienda === user.id_tienda);
+        });
+      }
+
+      setServicios(servicios);
       setPagination(data.pagination || pagination);
     } catch (err: any) {
       setError(err.message);
@@ -344,7 +397,11 @@ export default function ServiciosPage() {
                         backgroundColor: colors.background, 
                         borderColor: colors.outlineVariant 
                       }}
-                      onClick={() => setShowTiendaDropdown(!showTiendaDropdown)}
+                      onClick={() => {
+                        if (canViewAllStores) {
+                          setShowTiendaDropdown(!showTiendaDropdown);
+                        }
+                      }}
                     >
                       <span style={{ color: filters.id_tienda ? colors.onSurface : colors.outline }}>
                         {tiendas.find(t => t.id_tienda === parseInt(filters.id_tienda))?.nombre || 'Todas'}
@@ -357,33 +414,61 @@ export default function ServiciosPage() {
                     </button>
                     
                     {showTiendaDropdown && (
-                      <div 
+                      <div
                         className="absolute z-10 w-full mt-1 rounded-lg border overflow-hidden max-h-60 overflow-y-auto"
                         style={{ backgroundColor: colors.surface, borderColor: colors.outlineVariant }}
                       >
-                        <button
-                          className="w-full px-3 py-2 text-left hover:bg-black/5"
-                          style={{ color: colors.onSurface }}
-                          onClick={() => {
-                            setFilters(prev => ({ ...prev, id_tienda: '' }));
-                            setShowTiendaDropdown(false);
+                        <input
+                          type="text"
+                          className="w-full px-3 py-2 border-b"
+                          style={{
+                            backgroundColor: colors.background,
+                            color: colors.onSurface,
+                            borderColor: colors.outlineVariant,
+                            fontFamily: 'Inter, sans-serif'
                           }}
-                        >
-                          Todas
-                        </button>
-                        {tiendas.map((tienda) => (
+                          placeholder="Buscar tienda..."
+                          value={tiendaSearchText}
+                          onChange={(e) => setTiendaSearchText(e.target.value)}
+                        />
+                        {canViewAllStores && (
                           <button
-                            key={tienda.id_tienda}
-                            className="w-full px-3 py-2 text-left hover:bg-black/5"
-                            style={{ color: colors.onSurface }}
+                            className="w-full px-3 py-2 text-left border-b hover:bg-black/5 transition-colors"
+                            style={{
+                              color: colors.onSurface,
+                              borderColor: 'rgba(0,0,0,0.05)',
+                              fontFamily: 'Inter, sans-serif'
+                            }}
                             onClick={() => {
-                              setFilters(prev => ({ ...prev, id_tienda: tienda.id_tienda.toString() }));
+                              setFilters(prev => ({ ...prev, id_tienda: '' }));
                               setShowTiendaDropdown(false);
+                              setTiendaSearchText('');
+                              setPagination(prev => ({ ...prev, currentPage: 1 }));
+                              fetchServicios();
                             }}
                           >
-                            {tienda.nombre}
+                            Todas
                           </button>
-                        ))}
+                        )}
+                        {tiendas
+                          .filter(t => t.nombre.toLowerCase().includes(tiendaSearchText.toLowerCase()))
+                          .map((tienda) => (
+                            <button
+                              key={tienda.id_tienda}
+                              className="w-full px-3 py-2 text-left hover:bg-black/5 transition-colors"
+                              style={{ color: colors.onSurface, fontFamily: 'Inter, sans-serif' }}
+                              onClick={() => {
+                                const newIdTienda = tienda.id_tienda.toString();
+                                setFilters(prev => ({ ...prev, id_tienda: newIdTienda }));
+                                setShowTiendaDropdown(false);
+                                setTiendaSearchText('');
+                                setPagination(prev => ({ ...prev, currentPage: 1 }));
+                                fetchServicios();
+                              }}
+                            >
+                              {tienda.nombre}
+                            </button>
+                          ))}
                       </div>
                     )}
                   </div>
@@ -574,7 +659,11 @@ export default function ServiciosPage() {
                         fontSize: isMobile ? '14px' : '16px',
                         padding: isMobile ? '12px' : '16px'
                       }}
-                      onClick={() => setShowTiendaDropdown(!showTiendaDropdown)}
+                      onClick={() => {
+                        if (canViewAllStores) {
+                          setShowTiendaDropdown(!showTiendaDropdown);
+                        }
+                      }}
                     >
                       <span>
                         {tiendas.find(t => t.id_tienda === parseInt(filters.id_tienda))?.nombre || 'Todas las tiendas'}
@@ -587,33 +676,63 @@ export default function ServiciosPage() {
                     </button>
                     
                     {showTiendaDropdown && (
-                      <div 
+                      <div
                         className="absolute z-10 w-full mt-1 rounded-lg shadow-lg max-h-60 overflow-y-auto"
                         style={{ backgroundColor: colors.surface, borderColor: colors.outlineVariant, borderWidth: '1px' }}
                       >
-                        <button
-                          className="w-full px-4 py-3 text-left hover:opacity-80 transition-opacity"
-                          style={{ color: colors.onSurface, fontSize: isMobile ? '14px' : '16px' }}
-                          onClick={() => {
-                            setFilters(prev => ({ ...prev, id_tienda: '' }));
-                            setShowTiendaDropdown(false);
+                        <input
+                          type="text"
+                          className="w-full px-3 py-2 border-b"
+                          style={{
+                            backgroundColor: colors.background,
+                            color: colors.onSurface,
+                            borderColor: colors.outlineVariant,
+                            fontFamily: 'Inter, sans-serif',
+                            fontSize: isMobile ? '14px' : '16px'
                           }}
-                        >
-                          Todas las tiendas
-                        </button>
-                        {tiendas.map((tienda) => (
+                          placeholder="Buscar tienda..."
+                          value={tiendaSearchText}
+                          onChange={(e) => setTiendaSearchText(e.target.value)}
+                        />
+                        {canViewAllStores && (
                           <button
-                            key={tienda.id_tienda}
-                            className="w-full px-4 py-3 text-left hover:opacity-80 transition-opacity"
-                            style={{ color: colors.onSurface, fontSize: isMobile ? '14px' : '16px' }}
+                            className="w-full px-4 py-3 text-left border-b hover:opacity-80 transition-opacity"
+                            style={{
+                              color: colors.onSurface,
+                              borderColor: 'rgba(0,0,0,0.05)',
+                              fontFamily: 'Inter, sans-serif',
+                              fontSize: isMobile ? '14px' : '16px'
+                            }}
                             onClick={() => {
-                              setFilters(prev => ({ ...prev, id_tienda: tienda.id_tienda.toString() }));
+                              setFilters(prev => ({ ...prev, id_tienda: '' }));
                               setShowTiendaDropdown(false);
+                              setTiendaSearchText('');
+                              setPagination(prev => ({ ...prev, currentPage: 1 }));
+                              fetchServicios();
                             }}
                           >
-                            {tienda.nombre}
+                            Todas las tiendas
                           </button>
-                        ))}
+                        )}
+                        {tiendas
+                          .filter(t => t.nombre.toLowerCase().includes(tiendaSearchText.toLowerCase()))
+                          .map((tienda) => (
+                            <button
+                              key={tienda.id_tienda}
+                              className="w-full px-4 py-3 text-left hover:opacity-80 transition-opacity"
+                              style={{ color: colors.onSurface, fontFamily: 'Inter, sans-serif', fontSize: isMobile ? '14px' : '16px' }}
+                              onClick={() => {
+                                const newIdTienda = tienda.id_tienda.toString();
+                                setFilters(prev => ({ ...prev, id_tienda: newIdTienda }));
+                                setShowTiendaDropdown(false);
+                                setTiendaSearchText('');
+                                setPagination(prev => ({ ...prev, currentPage: 1 }));
+                                fetchServicios();
+                              }}
+                            >
+                              {tienda.nombre}
+                            </button>
+                          ))}
                       </div>
                     )}
                   </div>
@@ -907,14 +1026,14 @@ export default function ServiciosPage() {
                       {isAdmin && (
                         <div className="flex gap-2">
                           <button
-                            className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors hover:opacity-80"
+                            className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors hover:opacity-80 cursor-pointer"
                             style={{ backgroundColor: isDarkMode ? colors.primaryContainer : '#E3F2FD' }}
                             onClick={(e) => handleEdit(servicio, e)}
                           >
                             <img src="/editar.png" alt="Editar" className="w-5 h-5" />
                           </button>
                           <button
-                            className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors hover:opacity-80"
+                            className="w-10 h-10 rounded-lg flex items-center justify-center transition-colors hover:opacity-80 cursor-pointer"
                             style={{ backgroundColor: isDarkMode ? colors.errorContainer : '#FFEBEE' }}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -988,14 +1107,14 @@ export default function ServiciosPage() {
                             <td className="px-4 py-3">
                               <div className="flex gap-2">
                                 <button
-                                  className="p-2 rounded-lg transition-colors hover:opacity-80"
+                                  className="p-2 rounded-lg transition-colors hover:opacity-80 cursor-pointer"
                                   style={{ backgroundColor: isDarkMode ? colors.primaryContainer : '#E3F2FD' }}
                                   onClick={(e) => handleEdit(servicio, e)}
                                 >
                                   <Edit size={18} style={{ color: colors.primary }} />
                                 </button>
                                 <button
-                                  className="p-2 rounded-lg transition-colors hover:opacity-80"
+                                  className="p-2 rounded-lg transition-colors hover:opacity-80 cursor-pointer"
                                   style={{ backgroundColor: isDarkMode ? colors.errorContainer : '#FFEBEE' }}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1018,7 +1137,7 @@ export default function ServiciosPage() {
               {pagination.totalPages > 1 && (
                 <div className="flex items-center justify-center gap-4 mt-6">
                   <button
-                    className="p-2 rounded-lg transition-colors hover:opacity-80 disabled:opacity-50"
+                    className="p-2 rounded-lg transition-colors hover:opacity-80 disabled:opacity-50 cursor-pointer"
                     style={{ backgroundColor: colors.surface, color: colors.onSurface }}
                     onClick={handlePrevPage}
                     disabled={pagination.currentPage === 1}
@@ -1029,7 +1148,7 @@ export default function ServiciosPage() {
                     Página {pagination.currentPage} de {pagination.totalPages}
                   </span>
                   <button
-                    className="p-2 rounded-lg transition-colors hover:opacity-80 disabled:opacity-50"
+                    className="p-2 rounded-lg transition-colors hover:opacity-80 disabled:opacity-50 cursor-pointer"
                     style={{ backgroundColor: colors.surface, color: colors.onSurface }}
                     onClick={handleNextPage}
                     disabled={pagination.currentPage === pagination.totalPages}

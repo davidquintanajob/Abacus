@@ -10,7 +10,7 @@ import { useResponsive } from '../../../hooks/useResponsive';
 import { Header } from '../../../components/layout/Header';
 import { SidebarNavigation } from '../../../components/layout/SidebarNavigation';
 import { Toast } from '../../../components/common/Toast';
-import { createProducto, updateProducto, getProductoById } from '../../../services/productoService';
+import { createProducto, updateProducto, getProductoById, getCategorias } from '../../../services/productoService';
 import { getTiendas } from '../../../services/tiendaService';
 import { getEntradas } from '../../../services/entradaService';
 import { configService } from '../../../services/configService';
@@ -32,14 +32,15 @@ import {
   ShoppingCart,
   Info,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
+  ArrowDown
 } from 'lucide-react';
 
 export default function ProductoFormPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { colors, isDark, toggleTheme } = useTheme();
-  const { user } = useAuth();
+  const { user, permissions } = useAuth();
   const { toast, showToast, hideToast } = useToast();
   const { showConfirmDialog, hideConfirmDialog } = useConfirmDialog();
   const { isMobile } = useResponsive();
@@ -75,7 +76,7 @@ export default function ProductoFormPage() {
     unidad_medida: '',
     imagen: null as string | null,
     codigoList: [] as Array<{ codigo_barras_ean: string; nota: string | null }>,
-    productoTiendaList: [] as Array<{ id_tienda: number; precio_cup: number | null; precio_usd: number | null; costo_cup: number | null; costo_usd: number | null; cantidad_alerta: number | null }>,
+    productoTiendaList: [] as Array<{ id_tienda: number; id_servicio_tienda?: number; id_servicio?: number; precio_cup: number | null; precio_usd: number | null; costo_cup: number | null; costo_usd: number | null; cantidad_alerta: number | null }>,
     precio_cup_general: null as number | null,
     precio_usd_general: null as number | null,
     costo_cup_general: null as number | null,
@@ -98,6 +99,13 @@ export default function ProductoFormPage() {
   // Estados para formateo de precios/costos
   const [focusedField, setFocusedField] = useState<string | null>(null);
   
+  // Estados para categoría
+  const [showCategoriaDropdown, setShowCategoriaDropdown] = useState(false);
+  const [categoriaSearchText, setCategoriaSearchText] = useState('');
+  const predefinedCategories = ['Alimentos', 'Bebidas', 'Limpieza', 'Higiene', 'Electrónicos', 'Ropa', 'Medicamentos', 'Otros'];
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [dbCategories, setDbCategories] = useState<string[]>([]);
+  
   // Funciones de formateo
   const formatTo2Decimals = (value: number | null | string): string => {
     if (value === null || value === '' || value === undefined) return '';
@@ -116,6 +124,96 @@ export default function ProductoFormPage() {
       return String(value);
     }
     return formatTo2Decimals(value);
+  };
+
+  // Load custom categories from config and database categories
+  useEffect(() => {
+    const loadCategories = async () => {
+      try {
+        // Load custom categories from config
+        const config = await configService.getConfig();
+        if (config && (config as any).customCategories && Array.isArray((config as any).customCategories)) {
+          setCustomCategories((config as any).customCategories);
+        }
+
+        // Load categories from database
+        const categoriasData = await getCategorias();
+        if (categoriasData && Array.isArray(categoriasData)) {
+          setDbCategories(categoriasData as string[]);
+        }
+      } catch (error) {
+        console.error('Error loading categories:', error);
+      }
+    };
+    loadCategories();
+  }, []);
+
+  // Save custom category
+  const saveCustomCategory = async (newCategory: string) => {
+    if (!newCategory || newCategory.trim() === '') return;
+    
+    const trimmedCategory = newCategory.trim();
+    
+    // Check if already exists in any category list
+    const allCategories = [...predefinedCategories, ...customCategories, ...dbCategories];
+    if (allCategories.includes(trimmedCategory)) return;
+    
+    const updatedCategories = [...customCategories, trimmedCategory];
+    setCustomCategories(updatedCategories);
+    
+    try {
+      // Save to config
+      const config = await configService.getConfig();
+      const updatedConfig = {
+        ...config,
+        customCategories: updatedCategories,
+      };
+      await configService.updateConfig(updatedConfig);
+    } catch (error) {
+      console.error('Error saving custom category:', error);
+    }
+  };
+
+  // Get filtered categories based on search
+  const getFilteredCategories = () => {
+    // Combine all categories: predefined + custom + database
+    const allCategories = [...predefinedCategories, ...customCategories, ...dbCategories];
+    
+    // Remove duplicates
+    const uniqueCategories = Array.from(new Set(allCategories));
+    
+    if (!categoriaSearchText) return uniqueCategories;
+    return uniqueCategories.filter(cat => 
+      cat.toLowerCase().includes(categoriaSearchText.toLowerCase())
+    );
+  };
+
+  // Handle category selection
+  const handleCategoriaSelect = (categoria: string) => {
+    setFormData(prev => ({ ...prev, categoria }));
+    setCategoriaSearchText('');
+    setShowCategoriaDropdown(false);
+  };
+
+  // Handle category input change
+  const handleCategoriaChange = (value: string) => {
+    setFormData(prev => ({ ...prev, categoria: value }));
+    setCategoriaSearchText(value);
+    setShowCategoriaDropdown(true);
+  };
+
+  // Handle category blur - save as custom if new
+  const handleCategoriaBlur = () => {
+    // Delay to allow click on dropdown items
+    setTimeout(() => {
+      setShowCategoriaDropdown(false);
+      if (formData.categoria && formData.categoria.trim()) {
+        const allCategories = [...predefinedCategories, ...customCategories];
+        if (!allCategories.includes(formData.categoria.trim())) {
+          saveCustomCategory(formData.categoria.trim());
+        }
+      }
+    }, 200);
   };
 
   const calculateTiendaProfitMargin = (tiendaProducto: any) => {
@@ -210,6 +308,8 @@ export default function ProductoFormPage() {
   };
 
   const handleOpenBarcodeScanner = () => {
+    // Store entire form data in sessionStorage to preserve state
+    sessionStorage.setItem('productoFormData', JSON.stringify(formData));
     // Store existing codes in sessionStorage
     sessionStorage.setItem('existingCodes', JSON.stringify(formData.codigoList));
     // Navigate to barcode scanner page
@@ -276,6 +376,8 @@ export default function ProductoFormPage() {
   const [showExpirationAlert, setShowExpirationAlert] = useState(false);
   const [expirationAlertData, setExpirationAlertData] = useState<{ productoId: string | null; message: string } | null>(null);
   const [showInfoModal, setShowInfoModal] = useState(false);
+  const [showAddEntradaModal, setShowAddEntradaModal] = useState(false);
+  const [createdProducto, setCreatedProducto] = useState<any>(null);
 
   const isDarkMode = typeof isDark === 'boolean' ? isDark : isDark === 'true';
 
@@ -295,6 +397,19 @@ export default function ProductoFormPage() {
   // Check for scanned codes when returning from barcode scanner
   useEffect(() => {
     const checkScannedCodes = () => {
+      // First, restore form data if returning from barcode scanner
+      const savedFormData = sessionStorage.getItem('productoFormData');
+      if (savedFormData) {
+        try {
+          const parsedFormData = JSON.parse(savedFormData);
+          setFormData(parsedFormData);
+          sessionStorage.removeItem('productoFormData');
+        } catch (error) {
+          console.error('Error parsing saved form data:', error);
+        }
+      }
+
+      // Then check for scanned codes
       const scannedCodes = sessionStorage.getItem('scannedCodes');
       if (scannedCodes) {
         try {
@@ -565,6 +680,7 @@ export default function ProductoFormPage() {
               id_tienda: specific.id_tienda,
               precio_cup: precioCup,
               precio_usd: precioUsd,
+              cantidad_alerta: specific.cantidad_alerta || null,
             });
           });
         } 
@@ -580,6 +696,7 @@ export default function ProductoFormPage() {
               id_tienda: tienda.id_tienda,
               precio_cup: precioCupGeneral,
               precio_usd: precioUsdGeneral,
+              cantidad_alerta: null,
             }));
           }
         }
@@ -617,12 +734,30 @@ export default function ProductoFormPage() {
       if (isEditMode) {
         await updateProducto(id!, dataToSend);
         showToast({ type: 'success', message: 'Producto actualizado correctamente' });
+        router.push('/productos');
       } else {
-        await createProducto(dataToSend);
+        const createdProduct = await createProducto(dataToSend);
         showToast({ type: 'success', message: 'Producto creado correctamente' });
+        
+        // Extract the actual product from the response
+        const actualProduct = createdProduct?.data || createdProduct;
+        
+        // Check if user has entradaManagePermissions
+        const userRole = user?.rol?.toLowerCase();
+        const canManageEntradas = 
+          userRole === 'administrador' ||
+          (userRole === 'dependiente' && permissions?.dependiente) ||
+          (userRole === 'almacenero' && permissions?.almacenero) ||
+          (userRole === 'económico' && permissions?.economico);
+        
+        if (canManageEntradas) {
+          // Show modal asking if user wants to add an entrada
+          setCreatedProducto(actualProduct);
+          setShowAddEntradaModal(true);
+        } else {
+          router.push('/productos');
+        }
       }
-      
-      router.push('/productos');
     } catch (err: any) {
       showToast({ type: 'error', message: err.message, code: err.code });
     } finally {
@@ -808,7 +943,7 @@ export default function ProductoFormPage() {
       (formData.precio_cup_general !== null && formData.precio_cup_general !== 0) ||
       (formData.precio_usd_general !== null && formData.precio_usd_general !== 0);
 
-    if (hasAnyGeneralPrice && formData.productoTiendaList.length > 0) {
+    if (hasAnyGeneralPrice) {
       const precioCup = formData.precio_cup_general !== null && formData.precio_cup_general !== 0
         ? (typeof formData.precio_cup_general === 'number' ? formData.precio_cup_general : (isNaN(parseFloat(formData.precio_cup_general)) ? 0 : parseFloat(formData.precio_cup_general)))
         : null;
@@ -816,40 +951,59 @@ export default function ProductoFormPage() {
         ? (typeof formData.precio_usd_general === 'number' ? formData.precio_usd_general : (isNaN(parseFloat(formData.precio_usd_general)) ? 0 : parseFloat(formData.precio_usd_general)))
         : null;
       
-      // Get all active tienda IDs
-      const activeTiendaIds = tiendas.filter(tienda => tienda.activo === true).map(tienda => tienda.id_tienda);
-      
-      // Get existing tienda IDs from productoTiendaList
-      const existingTiendaIds = formData.productoTiendaList.map(item => item.id_tienda).filter(id => id !== null);
-      
-      // Find missing tienda IDs
-      const missingTiendaIds = activeTiendaIds.filter(id => !existingTiendaIds.includes(id));
-      
-      // Create new entries for missing tiendas
-      const newTiendaEntries = missingTiendaIds.map(id_tienda => ({
-        id_tienda,
-        precio_cup: precioCup !== null ? precioCup : 0,
-        precio_usd: precioUsd !== null ? precioUsd : 0,
-        costo_cup: formData.costo_cup_general || 0,
-        costo_usd: formData.costo_usd_general || 0,
-        cantidad_alerta: null,
-      }));
-      
-      // Update existing entries - only update prices that are defined
-      setFormData(prev => ({
-        ...prev,
-        productoTiendaList: [
-          ...prev.productoTiendaList.map(item => ({
-            ...item,
-            ...(precioCup !== null && { precio_cup: precioCup }),
-            ...(precioUsd !== null && { precio_usd: precioUsd }),
-            costo_cup: formData.costo_cup_general || 0,
-            costo_usd: formData.costo_usd_general || 0,
-            cantidad_alerta: item.cantidad_alerta ?? null,
-          })),
-          ...newTiendaEntries
-        ]
-      }));
+      if (formData.productoTiendaList.length === 0) {
+        // Auto-populate all active tiendas with general prices
+        const newProductoTiendaList = tiendas.filter(tienda => tienda.activo === true).map(tienda => ({
+          id_tienda: tienda.id_tienda,
+          precio_cup: precioCup !== null ? precioCup : 0,
+          precio_usd: precioUsd !== null ? precioUsd : 0,
+          costo_cup: formData.costo_cup_general || 0,
+          costo_usd: formData.costo_usd_general || 0,
+          cantidad_alerta: null,
+        }));
+        
+        setFormData(prev => ({
+          ...prev,
+          productoTiendaList: newProductoTiendaList
+        }));
+        setIsPricesExpanded(true);
+      } else {
+        // Get all active tienda IDs
+        const activeTiendaIds = tiendas.filter(tienda => tienda.activo === true).map(tienda => tienda.id_tienda);
+        
+        // Get existing tienda IDs from productoTiendaList
+        const existingTiendaIds = formData.productoTiendaList.map(item => item.id_tienda).filter(id => id !== null);
+        
+        // Find missing tienda IDs
+        const missingTiendaIds = activeTiendaIds.filter(id => !existingTiendaIds.includes(id));
+        
+        // Create new entries for missing tiendas
+        const newTiendaEntries = missingTiendaIds.map(id_tienda => ({
+          id_tienda,
+          precio_cup: precioCup !== null ? precioCup : 0,
+          precio_usd: precioUsd !== null ? precioUsd : 0,
+          costo_cup: formData.costo_cup_general || 0,
+          costo_usd: formData.costo_usd_general || 0,
+          cantidad_alerta: null,
+        }));
+        
+        // Update existing entries - only update prices that are defined
+        setFormData(prev => ({
+          ...prev,
+          productoTiendaList: [
+            ...prev.productoTiendaList.map(item => ({
+              ...item,
+              ...(precioCup !== null && { precio_cup: precioCup }),
+              ...(precioUsd !== null && { precio_usd: precioUsd }),
+              costo_cup: formData.costo_cup_general || 0,
+              costo_usd: formData.costo_usd_general || 0,
+              cantidad_alerta: item.cantidad_alerta ?? null,
+            })),
+            ...newTiendaEntries
+          ]
+        }));
+        setIsPricesExpanded(true);
+      }
     }
   };
 
@@ -916,11 +1070,30 @@ export default function ProductoFormPage() {
             <>
               {/* Action Buttons Section - For Admin and users with permissions */}
               {(() => {
-                const canManageEntradas = isAdmin || (user?.permissions?.entrada);
-                const canManageSalidas = isAdmin || (user?.permissions?.salida);
+                const userRole = user?.rol?.toLowerCase();
+                const canManageEntradas = 
+                  isAdmin || 
+                  (userRole === 'dependiente' && permissions?.entrada?.dependiente) ||
+                  (userRole === 'almacenero' && permissions?.entrada?.almacenero) ||
+                  (userRole === 'económico' && permissions?.entrada?.economico);
+                const canManageSalidas = 
+                  isAdmin || 
+                  (userRole === 'dependiente' && permissions?.salida?.dependiente) ||
+                  (userRole === 'almacenero' && permissions?.salida?.almacenero) ||
+                  (userRole === 'económico' && permissions?.salida?.economico);
+                const canManageMovimientos = 
+                  isAdmin || 
+                  (userRole === 'dependiente' && permissions?.movimiento?.dependiente) ||
+                  (userRole === 'almacenero' && permissions?.movimiento?.almacenero) ||
+                  (userRole === 'económico' && permissions?.movimiento?.economico);
+                const canManageVentas = 
+                  isAdmin || 
+                  (userRole === 'dependiente' && permissions?.venta?.dependiente) ||
+                  (userRole === 'almacenero' && permissions?.venta?.almacenero) ||
+                  (userRole === 'económico' && permissions?.venta?.economico);
                 const mobile = isMobile;
                 
-                if ((!canManageEntradas && !canManageSalidas) || !(isViewMode || isEditMode)) return null;
+                if ((!canManageEntradas && !canManageSalidas && !canManageMovimientos && !canManageVentas) || !(isViewMode || isEditMode)) return null;
                 
                 return (
                   <div 
@@ -938,7 +1111,7 @@ export default function ProductoFormPage() {
                             borderRadius: mobile ? '50%' : '8px',
                             padding: mobile ? '0' : '12px'
                           }}
-                          onClick={() => router.push(`/entradas/form?mode=add&productoId=${id}`)}
+                          onClick={() => router.push(`/entradas/form/add?mode=add&productoId=${id}`)}
                         >
                           <img 
                             src="/package-add.png" 
@@ -954,31 +1127,41 @@ export default function ProductoFormPage() {
                           )}
                         </button>
                       )}
-                      <button
-                        className="flex items-center justify-center transition-colors hover:opacity-80"
-                        style={{ 
-                          backgroundColor: isDarkMode ? '#0D47A1' : '#E3F2FD', 
-                          opacity: 0.5,
-                          width: mobile ? '48px' : 'auto',
-                          height: mobile ? '48px' : 'auto',
-                          borderRadius: mobile ? '50%' : '8px',
-                          padding: mobile ? '0' : '12px'
-                        }}
-                        disabled={true}
-                      >
-                        <img 
-                          src="/moving.png" 
-                          alt="Movimiento" 
+                      {canManageMovimientos && (
+                        <button
+                          className="flex items-center justify-center transition-colors hover:opacity-80"
                           style={{ 
-                            width: '24px', 
-                            height: '24px',
-                            filter: isDarkMode ? 'brightness(0) invert(1)' : 'brightness(0)'
+                            backgroundColor: isDarkMode ? '#0D47A1' : '#E3F2FD',
+                            width: mobile ? '48px' : 'auto',
+                            height: mobile ? '48px' : 'auto',
+                            borderRadius: mobile ? '50%' : '8px',
+                            padding: mobile ? '0' : '12px'
                           }}
-                        />
-                        {!mobile && (
-                          <span className="ml-2 text-sm font-medium" style={{ color: isDarkMode ? '#FFFFFF' : '#000000' }}>Movimiento</span>
-                        )}
-                      </button>
+                          onClick={() => {
+                            if (!formData.productoTiendaList || formData.productoTiendaList.length === 0) {
+                              showToast({ type: 'warning', message: 'El producto no tiene tienda asignada' });
+                              return;
+                            }
+                            const tiendaProducto = formData.productoTiendaList[0];
+                            // Use id_servicio if available, otherwise use producto id
+                            const servicioId = tiendaProducto.id_servicio || id;
+                            router.push(`/movimientos/create?mode=add&servicioId=${servicioId}&tiendaId=${tiendaProducto.id_tienda}`);
+                          }}
+                        >
+                          <img 
+                            src="/moving.png" 
+                            alt="Movimiento" 
+                            style={{ 
+                              width: '24px', 
+                              height: '24px',
+                              filter: isDarkMode ? 'brightness(0) invert(1)' : 'brightness(0)'
+                            }}
+                          />
+                          {!mobile && (
+                            <span className="ml-2 text-sm font-medium" style={{ color: isDarkMode ? '#FFFFFF' : '#000000' }}>Movimiento</span>
+                          )}
+                        </button>
+                      )}
                       {canManageSalidas && (
                         <button
                           className="flex items-center justify-center transition-colors hover:opacity-80"
@@ -989,7 +1172,7 @@ export default function ProductoFormPage() {
                             borderRadius: mobile ? '50%' : '8px',
                             padding: mobile ? '0' : '12px'
                           }}
-                          onClick={() => router.push(`/salidas/form?mode=add&productoId=${id}`)}
+                          onClick={() => router.push(`/salidas/form/add?mode=add&productoId=${id}`)}
                         >
                           <img 
                             src="/box.png" 
@@ -1005,30 +1188,41 @@ export default function ProductoFormPage() {
                           )}
                         </button>
                       )}
-                      <button
-                        className="flex items-center justify-center transition-colors hover:opacity-80"
-                        style={{ 
-                          backgroundColor: isDarkMode ? '#F57C00' : '#FFF3E0',
-                          width: mobile ? '48px' : 'auto',
-                          height: mobile ? '48px' : 'auto',
-                          borderRadius: mobile ? '50%' : '8px',
-                          padding: mobile ? '0' : '12px'
-                        }}
-                        onClick={() => router.push(`/ventas/form?mode=add&productoId=${id}`)}
-                      >
-                        <img 
-                          src="/sales.png" 
-                          alt="Vender" 
+                      {canManageVentas && (
+                        <button
+                          className="flex items-center justify-center transition-colors hover:opacity-80"
                           style={{ 
-                            width: '24px', 
-                            height: '24px',
-                            filter: isDarkMode ? 'brightness(0) invert(1)' : 'brightness(0)'
+                            backgroundColor: isDarkMode ? '#F57C00' : '#FFF3E0',
+                            width: mobile ? '48px' : 'auto',
+                            height: mobile ? '48px' : 'auto',
+                            borderRadius: mobile ? '50%' : '8px',
+                            padding: mobile ? '0' : '12px'
+                          }}
+                          onClick={() => {
+                            if (!formData.productoTiendaList || formData.productoTiendaList.length === 0) {
+                              showToast({ type: 'warning', message: 'El producto no tiene tienda asignada' });
+                              return;
+                            }
+                            const tiendaProducto = formData.productoTiendaList[0];
+                            // Use id_servicio if available, otherwise use producto id
+                            const servicioId = tiendaProducto.id_servicio || id;
+                            router.push(`/ventas/create?mode=add&servicioId=${servicioId}&tiendaId=${tiendaProducto.id_tienda}`);
+                          }}
+                        >
+                          <img 
+                            src="/sales.png" 
+                            alt="Vender" 
+                            style={{ 
+                              width: '24px', 
+                              height: '24px',
+                              filter: isDarkMode ? 'brightness(0) invert(1)' : 'brightness(0)'
                           }}
                         />
                         {!mobile && (
                           <span className="ml-2 text-sm font-medium" style={{ color: isDarkMode ? '#FFFFFF' : '#000000' }}>Vender</span>
                         )}
-                      </button>
+                        </button>
+                      )}
                       <button
                         className="flex items-center justify-center transition-colors hover:opacity-80"
                         style={{ 
@@ -1104,7 +1298,7 @@ export default function ProductoFormPage() {
 
                 {/* Categoría and Sufijo in same row */}
                 <div className="grid grid-cols-2 gap-3 mb-4">
-                  <div>
+                  <div className="relative">
                     <label 
                       className="block text-sm font-medium mb-2"
                       style={{ color: colors.outline }}
@@ -1122,9 +1316,34 @@ export default function ProductoFormPage() {
                       }}
                       placeholder="Categoría"
                       value={formData.categoria}
-                      onChange={(e) => setFormData(prev => ({ ...prev, categoria: e.target.value }))}
+                      onChange={(e) => handleCategoriaChange(e.target.value)}
+                      onFocus={() => setShowCategoriaDropdown(true)}
+                      onBlur={handleCategoriaBlur}
                       disabled={isReadOnly}
                     />
+                    {showCategoriaDropdown && !isReadOnly && (
+                      <div 
+                        className="absolute z-10 w-full mt-1 rounded-lg shadow-lg max-h-60 overflow-y-auto"
+                        style={{ backgroundColor: colors.surface, borderColor: colors.outlineVariant, borderWidth: '1px' }}
+                      >
+                        {getFilteredCategories().length === 0 ? (
+                          <div className="px-4 py-3 text-sm" style={{ color: colors.outline }}>
+                            No hay categorías. Escribe para crear una nueva.
+                          </div>
+                        ) : (
+                          getFilteredCategories().map((cat, index) => (
+                            <div
+                              key={index}
+                              className="px-4 py-3 text-sm cursor-pointer hover:bg-black/5 transition-colors"
+                              style={{ color: colors.onSurface }}
+                              onClick={() => handleCategoriaSelect(cat)}
+                            >
+                              {cat}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label 
@@ -1732,96 +1951,59 @@ export default function ProductoFormPage() {
                                     disabled={isReadOnly}
                                   />
                                 </div>
+                              </div>
+                              {/* Cantidad Alerta and Ganancia side by side */}
+                              <div className="grid grid-cols-2 gap-3 mt-3">
+                                {/* Cantidad Alerta */}
+                                <div>
+                                  <label className="block text-xs font-medium mb-1 flex items-center gap-1" style={{ color: colors.outline }}>
+                                    Cantidad Alerta
+                                    <AlertTriangle size={12} style={{ color: colors.outline }} />
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
+                                    style={{ 
+                                      backgroundColor: colors.surface, 
+                                      color: colors.onSurface, 
+                                      borderColor: colors.outlineVariant
+                                    }}
+                                    value={tiendaProducto.cantidad_alerta !== null && !isNaN(parseFloat(String(tiendaProducto.cantidad_alerta)))
+                                      ? String(tiendaProducto.cantidad_alerta)
+                                      : ''}
+                                    onChange={(e) => handleTiendaProductoChange(index, 'cantidad_alerta', e.target.value)}
+                                    disabled={isReadOnly}
+                                    placeholder="Opcional"
+                                  />
+                                </div>
+                                {/* Ganancia */}
                                 {canViewCosts && (
-                                  <>
-                                    <div>
-                                      <label className="block text-xs font-medium mb-1" style={{ color: colors.outline }}>
-                                        Costo CUP
-                                      </label>
-                                      <input
-                                        type="number"
-                                        step="0.00001"
-                                        className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                        style={{ 
-                                          backgroundColor: colors.surface, 
-                                          color: colors.onSurface, 
-                                          borderColor: colors.outlineVariant
-                                        }}
-                                        value={getFormattedValue(tiendaProducto.costo_cup, `tienda_costo_cup_${index}`)}
-                                        onChange={(e) => handleTiendaProductoChange(index, 'costo_cup', e.target.value)}
-                                        onFocus={() => setFocusedField(`tienda_costo_cup_${index}`)}
-                                        onBlur={() => setFocusedField(null)}
-                                        disabled={isReadOnly}
-                                      />
+                                  <div>
+                                    <label className="block text-xs font-medium mb-1" style={{ color: colors.outline }}>
+                                      Ganancia
+                                    </label>
+                                    <div className="flex items-center justify-between px-3 py-2 rounded-lg" style={{ backgroundColor: colors.background, borderColor: colors.outlineVariant, borderWidth: '1px', height: '42px' }}>
+                                      <div className="flex items-center gap-2">
+                                        <span 
+                                          className="text-xs font-semibold"
+                                          style={{ color: calculateTiendaProfitMargin(tiendaProducto).porcentajeGananciaCup >= 0 ? '#4CAF50' : '#F44336' }}
+                                        >
+                                          {calculateTiendaProfitMargin(tiendaProducto).porcentajeGananciaCup.toFixed(2)}%
+                                        </span>
+                                        <span className="text-xs" style={{ color: colors.outline }}>|</span>
+                                        <span className="text-xs" style={{ color: colors.onSurface }}>
+                                          {calculateTiendaProfitMargin(tiendaProducto).gananciaCup.toFixed(2)} CUP
+                                        </span>
+                                        <span className="text-xs" style={{ color: colors.outline }}>|</span>
+                                        <span className="text-xs" style={{ color: colors.onSurface }}>
+                                          {calculateTiendaProfitMargin(tiendaProducto).gananciaUsd.toFixed(2)} USD
+                                        </span>
+                                      </div>
                                     </div>
-                                    <div>
-                                      <label className="block text-xs font-medium mb-1" style={{ color: colors.outline }}>
-                                        Costo USD
-                                      </label>
-                                      <input
-                                        type="number"
-                                        step="0.00001"
-                                        className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                        style={{ 
-                                          backgroundColor: colors.surface, 
-                                          color: colors.onSurface, 
-                                          borderColor: colors.outlineVariant
-                                        }}
-                                        value={getFormattedValue(tiendaProducto.costo_usd, `tienda_costo_usd_${index}`)}
-                                        onChange={(e) => handleTiendaProductoChange(index, 'costo_usd', e.target.value)}
-                                        onFocus={() => setFocusedField(`tienda_costo_usd_${index}`)}
-                                        onBlur={() => setFocusedField(null)}
-                                        disabled={isReadOnly}
-                                      />
-                                    </div>
-                                  </>
+                                  </div>
                                 )}
                               </div>
-                              {/* Cantidad Alerta */}
-                              <div className="mt-3">
-                                <label className="block text-xs font-medium mb-1 flex items-center gap-1" style={{ color: colors.outline }}>
-                                  Cantidad Alerta
-                                  <AlertTriangle size={12} style={{ color: colors.outline }} />
-                                </label>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                  style={{ 
-                                    backgroundColor: colors.surface, 
-                                    color: colors.onSurface, 
-                                    borderColor: colors.outlineVariant
-                                  }}
-                                  value={tiendaProducto.cantidad_alerta !== null && !isNaN(parseFloat(String(tiendaProducto.cantidad_alerta)))
-                                    ? String(tiendaProducto.cantidad_alerta)
-                                    : ''}
-                                  onChange={(e) => handleTiendaProductoChange(index, 'cantidad_alerta', e.target.value)}
-                                  disabled={isReadOnly}
-                                  placeholder="Opcional"
-                                />
-                              </div>
-                              {/* Ganancia */}
-                              {canViewCosts && (
-                                <div className="flex items-center justify-between mt-3 p-3 rounded-lg" style={{ backgroundColor: colors.background, borderColor: colors.outlineVariant, borderWidth: '1px' }}>
-                                  <span className="text-xs font-medium" style={{ color: colors.outline }}>Ganancia</span>
-                                  <div className="flex items-center gap-2">
-                                    <span 
-                                      className="text-xs font-semibold"
-                                      style={{ color: calculateTiendaProfitMargin(tiendaProducto).porcentajeGananciaCup >= 0 ? '#4CAF50' : '#F44336' }}
-                                    >
-                                      {calculateTiendaProfitMargin(tiendaProducto).porcentajeGananciaCup.toFixed(2)}%
-                                    </span>
-                                    <span className="text-xs" style={{ color: colors.outline }}>|</span>
-                                    <span className="text-xs" style={{ color: colors.onSurface }}>
-                                      {calculateTiendaProfitMargin(tiendaProducto).gananciaCup.toFixed(2)} CUP
-                                    </span>
-                                    <span className="text-xs" style={{ color: colors.outline }}>|</span>
-                                    <span className="text-xs" style={{ color: colors.onSurface }}>
-                                      {calculateTiendaProfitMargin(tiendaProducto).gananciaUsd.toFixed(2)} USD
-                                    </span>
-                                  </div>
-                                </div>
-                              )}
                             </div>
                           );
                         })}
@@ -2028,6 +2210,58 @@ export default function ProductoFormPage() {
                   onClick={handleAddCode}
                 >
                   Agregar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Add Entrada Modal */}
+        {showAddEntradaModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <div 
+              className="rounded-2xl p-6 w-full max-w-md shadow-2xl"
+              style={{ backgroundColor: colors.surface }}
+            >
+              <div className="flex items-center gap-3 mb-4">
+                <div 
+                  className="p-2 rounded-lg"
+                  style={{ backgroundColor: isDarkMode ? colors.primaryContainer : '#E3F2FD' }}
+                >
+                  <ArrowDown size={24} style={{ color: colors.primary }} />
+                </div>
+                <h2 
+                  className="text-xl font-bold"
+                  style={{ color: colors.onSurface, fontFamily: 'Hanken Grotesk, sans-serif' }}
+                >
+                  Agregar Entrada
+                </h2>
+              </div>
+              <p className="text-sm mb-6" style={{ color: colors.outline }}>
+                ¿Deseas agregar una entrada de stock para este nuevo producto?
+              </p>
+              <div className="flex gap-3">
+                <button
+                  className="flex-1 rounded-lg px-4 py-3 transition-colors hover:opacity-90"
+                  style={{ backgroundColor: colors.surface, color: colors.onSurface, border: `1px solid ${colors.outlineVariant}` }}
+                  onClick={() => {
+                    setShowAddEntradaModal(false);
+                    setCreatedProducto(null);
+                    router.push('/productos');
+                  }}
+                >
+                  No
+                </button>
+                <button
+                  className="flex-1 rounded-lg px-4 py-3 transition-colors hover:opacity-90"
+                  style={{ backgroundColor: colors.primary, color: '#fff' }}
+                  onClick={() => {
+                    setShowAddEntradaModal(false);
+                    // Navigate to entrada form with pre-selected product
+                    router.push(`/entradas/form?productoId=${createdProducto.id_producto}&mode=add`);
+                  }}
+                >
+                  Sí
                 </button>
               </div>
             </div>
