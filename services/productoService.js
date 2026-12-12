@@ -382,7 +382,7 @@ const filterProductos = async (filterCriteria = {}, id_tienda, cantidadMin, cant
   const matchingIdsOptions = {
     attributes: ["id_servicio"],
     where: whereClause,
-    order: [["nombre", "ASC"], ["id_servicio", "ASC"]],
+    order: [[Sequelize.fn("LOWER", Sequelize.col("servicio.nombre")), "ASC"], ["id_servicio", "ASC"]],
     distinct: true,
     raw: true,
     include: [{ model: Producto, as: "producto", required: true }],
@@ -468,7 +468,7 @@ const filterProductos = async (filterCriteria = {}, id_tienda, cantidadMin, cant
   const rows = pagedIds.length > 0
     ? await Servicio.findAll({
         where: { id_servicio: { [Op.in]: pagedIds } },
-        order: [["nombre", "ASC"], ["id_servicio", "ASC"]],
+      order: [[Sequelize.fn("LOWER", Sequelize.col("servicio.nombre")), "ASC"], ["id_servicio", "ASC"]],
         include: [
           { model: Producto, as: "producto" },
           { model: Codigo, as: "codigos" },

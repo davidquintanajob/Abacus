@@ -70,7 +70,7 @@ const createEntrada = async (req, res) => {
   try {
     const { id_servicio_tienda, cantidad_entrada, costo_usd, costo_cup, fecha_vencimiento, nombre_proveedor, id_usuario, fecha } = req.body;
     const usuarioId = id_usuario || req.user.id_usuario;
-
+        console.log(JSON.stringify(req.body, null, 2));
     const errors = [];
     if (!id_servicio_tienda) errors.push("El campo id_servicio_tienda es obligatorio.");
     if (!cantidad_entrada && cantidad_entrada !== 0) errors.push("La cantidad de entrada es obligatoria.");
@@ -354,11 +354,11 @@ const updateEntradaWithFabricaciones = async (req, res) => {
       fecha,
       fabricaciones,
     } = req.body;
-
+    
     if (Object.keys(req.body).length === 0) {
       throwError("Se debe proporcionar al menos un campo para actualizar", 400);
     }
-
+    
     const errors = [];
     if (id_servicio_tienda !== undefined &&
       (!Number.isInteger(Number(id_servicio_tienda)) || Number(id_servicio_tienda) <= 0)) {

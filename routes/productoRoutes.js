@@ -184,7 +184,7 @@ router.get(
  *       200:
  *         description: Lista de productos con paginación
  */
-router.get("/producto/filter", authenticate(), productoController.filterProductos);
+router.get("/producto/filter", productoController.filterProductos);
 
 /**
  * @swagger
@@ -226,7 +226,7 @@ router.get("/producto/alerta", authenticate(), productoController.getProductosEn
  *       404:
  *         description: Producto no encontrado
  */
-router.get("/producto/:id", authenticate(), productoController.getProductoById);
+router.get("/producto/:id", productoController.getProductoById);
 
 /**
  * @swagger

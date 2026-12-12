@@ -421,7 +421,9 @@ const createEntrada = async (entradaData) => {
     await transaction.commit();
     return await getEntradaWithRelations(nuevaEntrada.id_entrada);
   } catch (error) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) {
+      await transaction.rollback();
+    }
     throw error;
   }
 };
@@ -465,7 +467,9 @@ const createEntradaWithFabricaciones = async (entradaData, fabricacionesData) =>
     await transaction.commit();
     return await getEntradaWithRelations(nuevaEntrada.id_entrada);
   } catch (error) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) {
+      await transaction.rollback();
+    }
     throw error;
   }
 };
@@ -502,7 +506,9 @@ const createEntradasBulk = async (entradasData) => {
     });
     return entradasConRelaciones;
   } catch (error) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) {
+      await transaction.rollback();
+    }
     throw error;
   }
 };
@@ -699,7 +705,9 @@ const updateEntrada = async (id, updateData, fabricacionesData) => {
 
     return await getEntradaWithRelations(id);
   } catch (error) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) {
+      await transaction.rollback();
+    }
     throw error;
   }
 };
@@ -758,7 +766,9 @@ const deleteEntrada = async (id) => {
 
     await transaction.commit();
   } catch (error) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) {
+      await transaction.rollback();
+    }
     throw error;
   }
 };

@@ -171,12 +171,26 @@ const consolidarConsumos = (consumos) => {
   }));
 };
 
+const mensajeStockInsuficiente = (servicioTienda, idServicioTienda, cantidadSolicitada) => {
+  const nombreProducto = servicioTienda?.servicio?.nombre || `servicio-tienda ${idServicioTienda}`;
+  const nombreTienda = servicioTienda?.tienda?.nombre || `tienda ${servicioTienda?.id_tienda || "desconocida"}`;
+  const cantidadDisponible = parseFloat(servicioTienda?.cantidad || 0);
+
+  return `No hay cantidad suficiente del producto "${nombreProducto}" en la tienda "${nombreTienda}" para realizar la venta. Stock disponible: ${cantidadDisponible}; cantidad solicitada: ${cantidadSolicitada}.`;
+};
+
 const aplicarConsumosVenta = async (idVenta, consumos, transaction) => {
   for (const consumo of consumos) {
-    const st = await ServicioTienda.findByPk(consumo.id_servicio_tienda, { transaction });
+    const st = await ServicioTienda.findByPk(consumo.id_servicio_tienda, {
+      include: [
+        { model: Servicio, as: "servicio" },
+        { model: Tienda, as: "tienda" },
+      ],
+      transaction,
+    });
     const stockActual = parseFloat(st?.cantidad || 0);
     if (!st || stockActual < consumo.cantidad) {
-      throwError(`Stock insuficiente para el servicio-tienda ${consumo.id_servicio_tienda}.`, 400);
+      throwError(mensajeStockInsuficiente(st, consumo.id_servicio_tienda, consumo.cantidad), 400);
     }
     await descontarExistenciasParaVenta(idVenta, consumo.id_servicio_tienda, consumo.cantidad, transaction);
     await st.update({ cantidad: stockActual - consumo.cantidad }, { transaction });
@@ -797,9 +811,14 @@ const createListaVenta = async (listaData) => {
     const resultadoComponentes = await resolverComponentesVenta(st, v.cantidad);
     const consumos = consolidarConsumos(resultadoComponentes.consumos);
     for (const consumo of consumos) {
-      const consumoSt = await ServicioTienda.findByPk(consumo.id_servicio_tienda);
+      const consumoSt = await ServicioTienda.findByPk(consumo.id_servicio_tienda, {
+        include: [
+          { model: Servicio, as: "servicio" },
+          { model: Tienda, as: "tienda" },
+        ],
+      });
       if (!consumoSt || parseFloat(consumoSt.cantidad || 0) < consumo.cantidad) {
-        throwError(`Stock insuficiente para el servicio-tienda ${consumo.id_servicio_tienda}.`, 400);
+        throwError(mensajeStockInsuficiente(consumoSt, consumo.id_servicio_tienda, consumo.cantidad), 400);
       }
     }
 
@@ -972,9 +991,15 @@ const updateListaVenta = async (id, listaData) => {
       const resultadoComponentes = await resolverComponentesVenta(st, v.cantidad, transaction);
       const consumos = consolidarConsumos(resultadoComponentes.consumos);
       for (const consumo of consumos) {
-        const consumoSt = await ServicioTienda.findByPk(consumo.id_servicio_tienda, { transaction });
+        const consumoSt = await ServicioTienda.findByPk(consumo.id_servicio_tienda, {
+          include: [
+            { model: Servicio, as: "servicio" },
+            { model: Tienda, as: "tienda" },
+          ],
+          transaction,
+        });
         if (!consumoSt || parseFloat(consumoSt.cantidad || 0) < consumo.cantidad) {
-          throwError(`Stock insuficiente para el servicio-tienda ${consumo.id_servicio_tienda}.`, 400);
+          throwError(mensajeStockInsuficiente(consumoSt, consumo.id_servicio_tienda, consumo.cantidad), 400);
         }
       }
       ventasData.push({

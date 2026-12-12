@@ -494,11 +494,6 @@ const updateServicio = async (id, servicioData, servicioTiendaList, ofertaList, 
     }
 
     if (servicioTiendaList !== undefined) {
-      await ServicioTienda.destroy({
-        where: { id_servicio: id },
-        transaction,
-      });
-
       if (Array.isArray(servicioTiendaList) && servicioTiendaList.length > 0) {
         const tiendaIds = servicioTiendaList.map((item) => item.id_tienda);
         const uniqueTiendaIds = new Set(tiendaIds);
@@ -513,15 +508,49 @@ const updateServicio = async (id, servicioData, servicioTiendaList, ofertaList, 
           await validateTiendaExists(item.id_tienda);
         }
 
-        const stData = servicioTiendaList.map((item) => ({
-          id_servicio: id,
-          id_tienda: item.id_tienda,
-          precio_cup: item.precio_cup,
-          precio_usd: item.precio_usd,
-          costo_cup: item.costo_cup,
-          costo_usd: item.costo_usd,
-        }));
-        await ServicioTienda.bulkCreate(stData, { transaction });
+        const existingServicioTiendas = await ServicioTienda.findAll({
+          where: { id_servicio: id },
+          transaction,
+        });
+        const existingByTienda = new Map(
+          existingServicioTiendas.map((servicioTienda) => [servicioTienda.id_tienda, servicioTienda])
+        );
+
+        for (const item of servicioTiendaList) {
+          const servicioTiendaData = {
+            precio_cup: item.precio_cup,
+            precio_usd: item.precio_usd,
+            costo_cup: item.costo_cup,
+            costo_usd: item.costo_usd,
+          };
+          const existingServicioTienda = existingByTienda.get(item.id_tienda);
+
+          if (existingServicioTienda) {
+            await existingServicioTienda.update(servicioTiendaData, { transaction });
+          } else {
+            await ServicioTienda.create(
+              {
+                id_servicio: id,
+                id_tienda: item.id_tienda,
+                ...servicioTiendaData,
+              },
+              { transaction }
+            );
+          }
+        }
+
+        await ServicioTienda.destroy({
+          where: {
+            id_servicio: id,
+            id_tienda: { [Op.notIn]: tiendaIds },
+          },
+          transaction,
+        });
+      } else {
+        await ServicioTienda.destroy({
+          where: { id_servicio: id },
+          transaction,
+        });
       }
     }
 
