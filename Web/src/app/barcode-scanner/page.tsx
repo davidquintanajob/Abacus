@@ -46,6 +46,7 @@ export default function BarcodeScannerPage() {
   
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
 
   const tutorialSteps = [
     'Paso 1: Tome todas las variantes del mismo producto que tenga en su tienda',
@@ -66,7 +67,20 @@ export default function BarcodeScannerPage() {
   ];
 
   useEffect(() => {
-    // Check for existing codes from URL params
+    // Check for existing codes from sessionStorage (from productos/form edit mode)
+    const existingCodesFromSession = sessionStorage.getItem('existingCodes');
+    if (existingCodesFromSession) {
+      try {
+        const existingCodes = JSON.parse(existingCodesFromSession);
+        setScannedCodes(existingCodes);
+        setShowTutorial(false);
+        sessionStorage.removeItem('existingCodes'); // Clean up after use
+      } catch (error) {
+        console.error('Error parsing existing codes from sessionStorage:', error);
+      }
+    }
+
+    // Check for existing codes from URL params (alternative method)
     const existingCodesParam = searchParams.get('existingCodes');
     if (existingCodesParam) {
       try {
@@ -74,7 +88,7 @@ export default function BarcodeScannerPage() {
         setScannedCodes(existingCodes);
         setShowTutorial(false);
       } catch (error) {
-        console.error('Error parsing existing codes:', error);
+        console.error('Error parsing existing codes from URL params:', error);
       }
     }
   }, [searchParams]);
@@ -84,6 +98,50 @@ export default function BarcodeScannerPage() {
       setShowTutorial(false);
     }
   }, [scannedCodes.length]);
+
+  // Load beep sound
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      audioRef.current = new Audio('/beep.mp3');
+    }
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  // Stop camera when component unmounts or page becomes hidden
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      stopCamera();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopCamera();
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      stopCamera();
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  const playSound = () => {
+    if (audioRef.current) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play().catch(error => {
+        console.log('Error playing sound:', error);
+      });
+    }
+  };
 
   // Auto-rotate carousel for step 1
   useEffect(() => {
@@ -165,6 +223,7 @@ export default function BarcodeScannerPage() {
     };
 
     setScannedCodes(prev => [...prev, newCode]);
+    playSound();
     showToast({ type: 'success', message: 'Código escaneado correctamente' });
   };
 
@@ -221,6 +280,19 @@ export default function BarcodeScannerPage() {
       streamRef.current.getTracks().forEach(track => track.stop());
       streamRef.current = null;
     }
+    // Force stop all video elements in the DOM
+    const videoElements = document.querySelectorAll('video');
+    videoElements.forEach(video => {
+      if (video.srcObject instanceof MediaStream) {
+        video.srcObject.getTracks().forEach(track => {
+          if (track.kind === 'video') {
+            track.stop();
+          }
+        });
+        video.srcObject = null;
+        video.pause();
+      }
+    });
   };
 
   const detectBarcode = async () => {
@@ -286,6 +358,7 @@ export default function BarcodeScannerPage() {
               nota: null
             };
             setScannedCodes(prev => [...prev, newCode]);
+            playSound();
             showToast({ type: 'success', message: 'Código escaneado correctamente' });
           }
         }
@@ -337,6 +410,7 @@ export default function BarcodeScannerPage() {
 
     setScannedCodes(prev => [...prev, newCode]);
     setManualCode('');
+    playSound();
     showToast({ type: 'success', message: 'Código agregado correctamente' });
   };
 
@@ -393,11 +467,23 @@ export default function BarcodeScannerPage() {
   const handleFinish = () => {
     // Store codes in sessionStorage for the calling page to retrieve
     sessionStorage.setItem('scannedCodes', JSON.stringify(scannedCodes));
+    // Set a flag to indicate we're returning from scanner
+    sessionStorage.setItem('returningFromScanner', 'true');
     router.back();
   };
 
   const handleBack = () => {
     stopCamera();
+    // Force stop all video tracks immediately
+    setTimeout(() => {
+      const videoElements = document.querySelectorAll('video');
+      videoElements.forEach(video => {
+        if (video.srcObject instanceof MediaStream) {
+          video.srcObject.getTracks().forEach(track => track.stop());
+          video.srcObject = null;
+        }
+      });
+    }, 0);
     router.back();
   };
 

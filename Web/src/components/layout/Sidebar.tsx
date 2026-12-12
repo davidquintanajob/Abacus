@@ -212,7 +212,7 @@ export const Sidebar = ({ isOpen = false, onClose, currentRoute = 'Home', hoverT
                 onClick={() => handleNavigation(item.route)}
                 disabled={isNavigating}
                 className={`
-                  w-full flex items-center gap-4 px-4 py-3 rounded-full mb-1 transition-colors
+                  w-full flex items-center gap-3 px-4 rounded-full mb-1 transition-colors
                   ${isActive ? '' : 'hover:bg-black/5'}
                 `}
                 style={{
@@ -220,6 +220,7 @@ export const Sidebar = ({ isOpen = false, onClose, currentRoute = 'Home', hoverT
                   opacity: isNavigating ? 0.5 : 1,
                   cursor: isNavigating ? 'not-allowed' : 'pointer',
                   transition: 'transform 0.2s ease, box-shadow 0.2s ease',
+                  padding: hoverTriggered ? '10px 16px' : '12px 16px',
                 }}
                 onMouseEnter={(e) => {
                   if (!isNavigating && !isActive) {
@@ -232,12 +233,12 @@ export const Sidebar = ({ isOpen = false, onClose, currentRoute = 'Home', hoverT
                   e.currentTarget.style.boxShadow = 'none';
                 }}
               >
-                <div className="w-8 h-8 flex items-center justify-center">
+                <div className="flex items-center justify-center" style={{ width: hoverTriggered ? '30px' : '32px', height: hoverTriggered ? '30px' : '32px' }}>
                   <Image
                     src={item.icon as string}
                     alt={item.label}
-                    width={32}
-                    height={32}
+                    width={hoverTriggered ? 30 : 32}
+                    height={hoverTriggered ? 30 : 32}
                     className="w-full h-full object-contain"
                     style={{
                       filter: isActive && !isDarkMode ? 'brightness(0) invert(1)' : isDarkMode ? 'brightness(0) invert(1)' : 'none',
@@ -245,9 +246,10 @@ export const Sidebar = ({ isOpen = false, onClose, currentRoute = 'Home', hoverT
                   />
                 </div>
                 <span
-                  className="text-sm font-medium"
+                  className="font-medium"
                   style={{
                     color: isActive ? colors.onPrimary : colors.onSurfaceVariant,
+                    fontSize: hoverTriggered ? '13.5px' : '14px',
                   }}
                 >
                   {item.label}

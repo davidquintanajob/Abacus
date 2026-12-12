@@ -11,7 +11,7 @@ import { useNavigationLoading } from '../../context/NavigationLoadingContext';
 import { Header } from '../../components/layout/Header';
 import { SidebarNavigation } from '../../components/layout/SidebarNavigation';
 import { Toast } from '../../components/common/Toast';
-import { getProductos, deleteProducto, getProductoByCodigo } from '../../services/productoService';
+import { getProductos, deleteProducto, getProductoByCodigo, getProductosEnAlerta } from '../../services/productoService';
 import { getTiendas } from '../../services/tiendaService';
 import { useResponsive } from '../../hooks/useResponsive';
 import * as XLSX from 'xlsx';
@@ -174,6 +174,36 @@ export default function ProductosPage() {
       fetchProductos();
     }
   }, [pagination.currentPage]);
+
+  // Show toast for products in stock alert
+  useEffect(() => {
+    const fetchStockAlerts = async () => {
+      try {
+        if (!canViewAllStores && !user?.id_tienda) return;
+        
+        // Pass id_tienda only if user cannot view all stores
+        const productosEnAlerta = await getProductosEnAlerta(canViewAllStores ? undefined : user?.id_tienda);
+        
+        if (productosEnAlerta && productosEnAlerta.length > 0) {
+          const nombresProductos = productosEnAlerta.map((p: any) => p.nombre || 'Producto desconocido');
+          const message = `Productos en alerta de stock: ${nombresProductos.join(', ')}`;
+          
+          showToast({
+            type: 'warning',
+            message,
+            duration: 6000
+          });
+        }
+      } catch (error) {
+        // Silently fail on alert check - don't show error to user
+        console.error('Error fetching stock alerts:', error);
+      }
+    };
+
+    if (isInitialized) {
+      fetchStockAlerts();
+    }
+  }, [isInitialized, canViewAllStores, user?.id_tienda]);
 
   // Global scanner detection
   useEffect(() => {
@@ -441,9 +471,34 @@ export default function ProductosPage() {
     try {
       setIsExporting(true);
       
+      // Build export filters - only remove empty filters
+      const exportFilters: any = { ...filters };
+      if (exportFilters.cantidad_min === '' || exportFilters.cantidad_min === undefined) {
+        delete exportFilters.cantidad_min;
+      }
+      if (exportFilters.cantidad_max === '' || exportFilters.cantidad_max === undefined) {
+        delete exportFilters.cantidad_max;
+      }
+      
+      // Add cantidad_min=0 only if no cantidad filters and no tienda filter
+      // This is needed because backend only includes tiendas_servicio when cantidad filters are present
+      // BUT if there's a tienda filter, we don't need to add cantidad_min since the tienda filter
+      // should already trigger tiendas_servicio inclusion
+      if (!exportFilters.cantidad_min && !exportFilters.cantidad_max && !exportFilters.id_tienda) {
+        exportFilters.cantidad_min = '0';
+      }
+      
       // Get all products for export (ignore pagination)
-      const data = await getProductos(filters, 1, 10000);
-      const allProductos = data.data || [];
+      const data = await getProductos(exportFilters, 1, 10000);
+      let allProductos = data.data || [];
+
+      // Apply store filter if needed (same as APK)
+      // This filter is applied if user cannot view all stores, regardless of explicit store filter
+      if (!canViewAllStores && user?.id_tienda) {
+        allProductos = allProductos.filter((p: any) => {
+          return p.tiendas_servicio?.some((ts: any) => ts.id_tienda === user.id_tienda);
+        });
+      }
 
       if (allProductos.length === 0) {
         showToast({ type: 'warning', message: 'No hay productos para exportar' });
@@ -466,11 +521,141 @@ export default function ProductosPage() {
 
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(excelData);
-      XLSX.utils.book_append_sheet(wb, ws, 'Productos');
+      XLSX.utils.book_append_sheet(wb, ws, 'Inventario');
+
+      // Get all unique store names from visible tiendas
+      // If there's a store filter active, only show that store
+      // Otherwise, show all stores the user has access to
+      let visibleTiendas = tiendas;
+      if (filters.id_tienda) {
+        // Store filter is active - only show the filtered store
+        // Convert to number for comparison since tienda IDs might be numbers
+        const filterTiendaId = parseInt(filters.id_tienda);
+        visibleTiendas = tiendas.filter((t: any) => t.id_tienda === filterTiendaId);
+      } else if (!canViewAllStores && user?.id_tienda) {
+        // User can only see their own store (no explicit filter)
+        visibleTiendas = tiendas.filter((t: any) => t.id_tienda === user.id_tienda);
+      }
+
+      // Create quantity breakdown sheet if cantidad is selected
+      if (selectedFields.cantidad) {
+        // Create header for breakdown sheet
+        const breakdownData: any[] = [];
+        const header: any = { 'Producto': '' };
+        visibleTiendas.forEach((tienda: any) => {
+          header[tienda.nombre] = '';
+        });
+        header['Total'] = '';
+        breakdownData.push(header);
+
+        // Create rows for breakdown sheet
+        allProductos.forEach((producto: any) => {
+          const row: any = { 'Producto': producto.nombre };
+          let totalQuantity = 0;
+          
+          visibleTiendas.forEach((tienda: any) => {
+            const tiendaServicio = producto.tiendas_servicio?.find((ts: any) => ts.id_tienda === tienda.id_tienda);
+            const cantidad = tiendaServicio?.cantidad || 0;
+            totalQuantity += parseFloat(cantidad) || 0;
+            row[tienda.nombre] = parseFloat(cantidad).toString();
+          });
+          
+          row['Total'] = String(parseFloat(totalQuantity).toFixed(2));
+          breakdownData.push(row);
+        });
+
+        // Create breakdown worksheet
+        const breakdownWs = XLSX.utils.json_to_sheet(breakdownData);
+        XLSX.utils.book_append_sheet(wb, breakdownWs, 'Desglose Cantidad');
+      }
+
+      // Create codes breakdown sheet if codigo or nota is selected
+      if (selectedFields.codigo || selectedFields.nota) {
+        // Create header for codes breakdown sheet
+        const codesData: any[] = [];
+        const codesHeader: any = { 'Producto': '' };
+        if (selectedFields.codigo) codesHeader['Código'] = '';
+        if (selectedFields.nota) codesHeader['Nota'] = '';
+        codesData.push(codesHeader);
+
+        // Create rows for codes breakdown sheet
+        allProductos.forEach((producto: any) => {
+          const codigos = producto.codigos || [];
+          if (codigos.length === 0) {
+            // Add a row for products without codes
+            const row: any = { 'Producto': producto.nombre };
+            if (selectedFields.codigo) row['Código'] = 'N/A';
+            if (selectedFields.nota) row['Nota'] = 'N/A';
+            codesData.push(row);
+          } else {
+            // Add rows for each code
+            codigos.forEach((codigo: any, index: number) => {
+              const row: any = {};
+              // Only show product name on first row
+              if (index === 0) {
+                row['Producto'] = producto.nombre;
+              }
+              if (selectedFields.codigo) row['Código'] = codigo.codigo_barras_ean || 'N/A';
+              if (selectedFields.nota) row['Nota'] = codigo.nota || 'N/A';
+              codesData.push(row);
+            });
+          }
+        });
+
+        // Create codes breakdown worksheet
+        const codesWs = XLSX.utils.json_to_sheet(codesData);
+        XLSX.utils.book_append_sheet(wb, codesWs, 'Desglose de Códigos');
+      }
+
+      // Check if there are different prices across stores
+      const hasDifferentPrices = allProductos.some((producto: any) => {
+        const tiendasServicio = producto.tiendas_servicio || [];
+        if (tiendasServicio.length < 2) return false;
+        
+        const firstPrice = tiendasServicio[0]?.precio_cup;
+        const firstCost = tiendasServicio[0]?.costo_cup;
+        
+        return tiendasServicio.some((ts: any) => 
+          ts.precio_cup !== firstPrice || ts.costo_cup !== firstCost
+        );
+      });
+
+      // Create prices breakdown sheet if prices are different across stores AND no store filter is active
+      if (hasDifferentPrices && !filters.id_tienda && (selectedFields.precio_cup || selectedFields.costo_cup || selectedFields.precio_usd || selectedFields.costo_usd)) {
+        // Create header for prices breakdown sheet
+        const pricesData: any[] = [];
+        const pricesHeader: any = { 'Producto': '' };
+        visibleTiendas.forEach((tienda: any) => {
+          if (selectedFields.precio_cup) pricesHeader[`${tienda.nombre} - Precio CUP`] = '';
+          if (selectedFields.costo_cup) pricesHeader[`${tienda.nombre} - Costo CUP`] = '';
+          if (selectedFields.precio_usd) pricesHeader[`${tienda.nombre} - Precio USD`] = '';
+          if (selectedFields.costo_usd) pricesHeader[`${tienda.nombre} - Costo USD`] = '';
+        });
+        pricesData.push(pricesHeader);
+
+        // Create rows for prices breakdown sheet
+        allProductos.forEach((producto: any) => {
+          const row: any = { 'Producto': producto.nombre };
+          
+          visibleTiendas.forEach((tienda: any) => {
+            const tiendaServicio = producto.tiendas_servicio?.find((ts: any) => ts.id_tienda === tienda.id_tienda);
+            if (selectedFields.precio_cup) row[`${tienda.nombre} - Precio CUP`] = tiendaServicio?.precio_cup || 'N/A';
+            if (selectedFields.costo_cup) row[`${tienda.nombre} - Costo CUP`] = tiendaServicio?.costo_cup || 'N/A';
+            if (selectedFields.precio_usd) row[`${tienda.nombre} - Precio USD`] = tiendaServicio?.precio_usd || 'N/A';
+            if (selectedFields.costo_usd) row[`${tienda.nombre} - Costo USD`] = tiendaServicio?.costo_usd || 'N/A';
+          });
+          
+          pricesData.push(row);
+        });
+
+        // Create prices breakdown worksheet
+        const pricesWs = XLSX.utils.json_to_sheet(pricesData);
+        XLSX.utils.book_append_sheet(wb, pricesWs, 'Desglose de Precios y Costos');
+      }
 
       const date = new Date();
       const formattedDate = `${date.getDate().toString().padStart(2, '0')}_${(date.getMonth() + 1).toString().padStart(2, '0')}_${date.getFullYear()}`;
-      const fileName = sanitizeFileName(`Inventario_Productos_${formattedDate}.xlsx`);
+      const fileName = sanitizeFileName(`Inventario_de_productos_${formattedDate}.xlsx`);
       
       XLSX.writeFile(wb, fileName);
       showToast({ type: 'success', message: 'Archivo Excel descargado correctamente' });
@@ -495,8 +680,22 @@ export default function ProductosPage() {
     try {
       setIsExporting(true);
       
+      // Build export filters - only remove empty filters
+      const exportFilters: any = { ...filters };
+      if (exportFilters.cantidad_min === '' || exportFilters.cantidad_min === undefined) {
+        delete exportFilters.cantidad_min;
+      }
+      if (exportFilters.cantidad_max === '' || exportFilters.cantidad_max === undefined) {
+        delete exportFilters.cantidad_max;
+      }
+      
+      // Add cantidad_min=0 only if no cantidad filters and no tienda filter
+      if (!exportFilters.cantidad_min && !exportFilters.cantidad_max && !exportFilters.id_tienda) {
+        exportFilters.cantidad_min = '0';
+      }
+      
       // Fetch all products for export
-      const allData = await getProductos(filters, 1, 10000);
+      const allData = await getProductos(exportFilters, 1, 10000);
       const allProductos = allData.data || [];
       
       if (allProductos.length === 0) {
@@ -539,9 +738,18 @@ export default function ProductosPage() {
       // Generate quantity breakdown table if cantidad is selected
       let quantityBreakdownSection = '';
       if (selectedFields.cantidad) {
+        // Get all unique store names from visible tiendas
+        // If there's a store filter active, only show that store
+        // Otherwise, show all stores the user has access to
         let visibleTiendas = tiendas;
-        if (!canViewAllStores && user?.id_tienda) {
-          visibleTiendas = tiendas.filter(t => t.id_tienda === user.id_tienda);
+        if (filters.id_tienda) {
+          // Store filter is active - only show the filtered store
+          // Convert to number for comparison since tienda IDs might be numbers
+          const filterTiendaId = parseInt(filters.id_tienda);
+          visibleTiendas = tiendas.filter((t: any) => t.id_tienda === filterTiendaId);
+        } else if (!canViewAllStores && user?.id_tienda) {
+          // User can only see their own store
+          visibleTiendas = tiendas.filter((t: any) => t.id_tienda === user.id_tienda);
         }
 
         let breakdownHeader = '<tr style="background-color: #f0f0f0;">';
@@ -565,7 +773,7 @@ export default function ProductosPage() {
             breakdownRows += `<td style="border: 1px solid #ddd; padding: 8px;">${parseFloat(cantidad).toFixed(2)}</td>`;
           });
           
-          breakdownRows += `<td style="border: 1px solid #ddd; padding: 8px; font-weight: bold;">${parseFloat(totalQuantity).toFixed(2)}</td>`;
+          breakdownRows += `<td style="border: 1px solid #ddd; padding: 8px; font-weight: bold;">${String(parseFloat(totalQuantity).toFixed(2))}</td>`;
           breakdownRows += '</tr>';
         });
 
@@ -758,7 +966,7 @@ export default function ProductosPage() {
       const pageWidth = 210;
       const pageHeight = 297;
       const pageMargin = 10;
-      const cols = 3;
+      const cols = 4; // Changed from 3 to 4 to match APK
       const rows = fieldCount <= 5 ? 2 : 1;
       const cellMargin = 5;
       const cellWidth = (pageWidth - pageMargin * 2 - cellMargin * (cols - 1)) / cols;
@@ -833,19 +1041,29 @@ export default function ProductosPage() {
           textY = y + 20;
         }
         
-        // Draw text
+        // Draw text with wrapping for long names
         currentPage.setFont('helvetica', 'bold');
         
         for (const line of textLines) {
           const lineFontSize = line.isPrice ? 18 : fontSize;
           currentPage.setFontSize(lineFontSize);
-          const textWidth = currentPage.getTextWidth(line.text);
-          const textX = x + (cellWidth - textWidth) / 2;
-          currentPage.text(line.text, textX, textY);
+          
+          // Split text if it's too long for the cell width
+          const maxWidth = cellWidth - 10;
+          const splitText = currentPage.splitTextToSize(line.text, maxWidth);
+          
+          for (const textLine of splitText) {
+            const textWidth = currentPage.getTextWidth(textLine);
+            const textX = x + (cellWidth - textWidth) / 2;
+            currentPage.text(textLine, textX, textY);
+            textY += lineFontSize + 2;
+            
+            if (textY > y + cellHeight - 5) break;
+          }
           
           const isLastLine = textLines.indexOf(line) === textLines.length - 1;
           const spacing = isLastLine ? 0 : (line.isPrice ? 4 : 2);
-          textY += lineFontSize + spacing;
+          textY += spacing;
           
           if (textY > y + cellHeight - 5) break;
         }
@@ -902,7 +1120,7 @@ export default function ProductosPage() {
       const pageWidth = 210;
       const pageHeight = 297;
       const pageMargin = 10;
-      const cols = 3;
+      const cols = 4; // Changed from 3 to 4 to match APK
       const rows = fieldCount <= 5 ? 2 : 1;
       const cellMargin = 5;
       const cellWidth = (pageWidth - pageMargin * 2 - cellMargin * (cols - 1)) / cols;
@@ -990,19 +1208,29 @@ export default function ProductosPage() {
           textY = y + 20;
         }
         
-        // Draw text
+        // Draw text with wrapping for long names
         currentPage.setFont('helvetica', 'bold');
         
         for (const line of textLines) {
           const lineFontSize = line.isPrice ? 18 : fontSize;
           currentPage.setFontSize(lineFontSize);
-          const textWidth = currentPage.getTextWidth(line.text);
-          const textX = x + (cellWidth - textWidth) / 2;
-          currentPage.text(line.text, textX, textY);
+          
+          // Split text if it's too long for the cell width
+          const maxWidth = cellWidth - 10;
+          const splitText = currentPage.splitTextToSize(line.text, maxWidth);
+          
+          for (const textLine of splitText) {
+            const textWidth = currentPage.getTextWidth(textLine);
+            const textX = x + (cellWidth - textWidth) / 2;
+            currentPage.text(textLine, textX, textY);
+            textY += lineFontSize + 2;
+            
+            if (textY > y + cellHeight - 5) break;
+          }
           
           const isLastLine = textLines.indexOf(line) === textLines.length - 1;
           const spacing = isLastLine ? 0 : (line.isPrice ? 4 : 2);
-          textY += lineFontSize + spacing;
+          textY += spacing;
           
           if (textY > y + cellHeight - 5) break;
         }
@@ -2109,7 +2337,7 @@ export default function ProductosPage() {
                               />
                             ) : null}
                             <div className={`w-full h-full flex items-center justify-center ${fullImageUrl ? 'hidden' : ''}`}>
-                              <AlertCircle size={24} style={{ color: colors.outline }} />
+                              <Box size={24} style={{ color: colors.outline }} />
                             </div>
                           </div>
                           

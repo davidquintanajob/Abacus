@@ -100,6 +100,15 @@ export default function ServicioFormPage() {
     return formatTo2Decimals(value);
   };
 
+  // Handler para validar input numérico (solo permite números y punto decimal)
+  const handleNumericInput = (value: string): string => {
+    // Allow only numbers and one decimal point
+    const numericValue = value.replace(/[^0-9.]/g, '');
+    // Ensure only one decimal point
+    const parts = numericValue.split('.');
+    return parts.length > 2 ? parts[0] + '.' + parts.slice(1).join('') : numericValue;
+  };
+
   const calculateProfitMargin = () => {
     const precioCup = typeof formData.precio_cup_general === 'number' ? formData.precio_cup_general : parseFloat(String(formData.precio_cup_general)) || 0;
     const precioUsd = typeof formData.precio_usd_general === 'number' ? formData.precio_usd_general : parseFloat(String(formData.precio_usd_general)) || 0;
@@ -880,18 +889,18 @@ export default function ServicioFormPage() {
                         Costo CUP
                       </label>
                       <input
-                        type="number"
-                        step="0.00001"
+                        type="text"
+                        inputMode="decimal"
                         className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          color: colors.onSurface, 
+                        style={{
+                          backgroundColor: colors.background,
+                          color: colors.onSurface,
                           borderColor: colors.outlineVariant,
                           fontFamily: 'Inter, sans-serif'
                         }}
                         placeholder="Costo CUP"
                         value={getFormattedValue(formData.costo_cup_general, 'costo_cup_general')}
-                        onChange={(e) => handleCostoCupChange(e.target.value)}
+                        onChange={(e) => handleCostoCupChange(handleNumericInput(e.target.value))}
                         onFocus={() => setFocusedField('costo_cup_general')}
                         onBlur={() => {
                           setFocusedField(null);
@@ -907,18 +916,18 @@ export default function ServicioFormPage() {
                         Costo USD
                       </label>
                       <input
-                        type="number"
-                        step="0.00001"
+                        type="text"
+                        inputMode="decimal"
                         className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          color: colors.onSurface, 
+                        style={{
+                          backgroundColor: colors.background,
+                          color: colors.onSurface,
                           borderColor: colors.outlineVariant,
                           fontFamily: 'Inter, sans-serif'
                         }}
                         placeholder="Costo USD"
                         value={getFormattedValue(formData.costo_usd_general, 'costo_usd_general')}
-                        onChange={(e) => handleCostoUsdChange(e.target.value)}
+                        onChange={(e) => handleCostoUsdChange(handleNumericInput(e.target.value))}
                         onFocus={() => setFocusedField('costo_usd_general')}
                         onBlur={() => {
                           setFocusedField(null);
@@ -1064,20 +1073,20 @@ export default function ServicioFormPage() {
                                   <label className="text-xs" style={{ color: colors.outline }}>Cantidad:</label>
                                   {canEditService ? (
                                     <input
-                                      type="number"
-                                      step="0.1"
+                                      type="text"
+                                      inputMode="decimal"
                                       className="w-20 rounded px-2 py-1 text-sm border focus:outline-none focus:ring-2"
-                                      style={{ 
-                                        backgroundColor: colors.surface, 
-                                        color: colors.onSurface, 
+                                      style={{
+                                        backgroundColor: colors.surface,
+                                        color: colors.onSurface,
                                         borderColor: colors.outlineVariant
                                       }}
                                       value={componente.cantidad}
                                       onChange={(e) => {
-                                        const value = e.target.value;
+                                        const value = handleNumericInput(e.target.value);
                                         setFormData(prev => ({
                                           ...prev,
-                                          ofertaList: prev.ofertaList.map((c, i) => 
+                                          ofertaList: prev.ofertaList.map((c, i) =>
                                             i === index ? { ...c, cantidad: value === '' ? 1.0 : parseFloat(value) || 1.0 } : c
                                           )
                                         }));
@@ -1169,18 +1178,18 @@ export default function ServicioFormPage() {
                       Precio CUP
                     </label>
                     <input
-                      type="number"
-                      step="0.00001"
+                      type="text"
+                      inputMode="decimal"
                       className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                      style={{ 
-                        backgroundColor: colors.background, 
-                        color: colors.onSurface, 
+                      style={{
+                        backgroundColor: colors.background,
+                        color: colors.onSurface,
                         borderColor: colors.outlineVariant,
                         fontFamily: 'Inter, sans-serif'
                       }}
                       placeholder="Precio CUP"
                       value={getFormattedValue(formData.precio_cup_general, 'precio_cup_general')}
-                      onChange={(e) => handlePrecioCupChange(e.target.value)}
+                      onChange={(e) => handlePrecioCupChange(handleNumericInput(e.target.value))}
                       onFocus={() => setFocusedField('precio_cup_general')}
                       onBlur={() => {
                         setFocusedField(null);
@@ -1194,18 +1203,18 @@ export default function ServicioFormPage() {
                       Precio USD
                     </label>
                     <input
-                      type="number"
-                      step="0.00001"
+                      type="text"
+                      inputMode="decimal"
                       className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                      style={{ 
-                        backgroundColor: colors.background, 
-                        color: colors.onSurface, 
+                      style={{
+                        backgroundColor: colors.background,
+                        color: colors.onSurface,
                         borderColor: colors.outlineVariant,
                         fontFamily: 'Inter, sans-serif'
                       }}
                       placeholder="Precio USD"
                       value={getFormattedValue(formData.precio_usd_general, 'precio_usd_general')}
-                      onChange={(e) => handlePrecioUsdChange(e.target.value)}
+                      onChange={(e) => handlePrecioUsdChange(handleNumericInput(e.target.value))}
                       onFocus={() => setFocusedField('precio_usd_general')}
                       onBlur={() => {
                         setFocusedField(null);
@@ -1296,16 +1305,16 @@ export default function ServicioFormPage() {
                                     Precio CUP
                                   </label>
                                   <input
-                                    type="number"
-                                    step="0.00001"
+                                    type="text"
+                                    inputMode="decimal"
                                     className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                    style={{ 
-                                      backgroundColor: colors.surface, 
-                                      color: colors.onSurface, 
+                                    style={{
+                                      backgroundColor: colors.surface,
+                                      color: colors.onSurface,
                                       borderColor: colors.outlineVariant
                                     }}
                                     value={getFormattedValue(tiendaServicio.precio_cup, `tienda_precio_cup_${index}`)}
-                                    onChange={(e) => handleTiendaServicioChange(index, 'precio_cup', e.target.value)}
+                                    onChange={(e) => handleTiendaServicioChange(index, 'precio_cup', handleNumericInput(e.target.value))}
                                     onFocus={() => setFocusedField(`tienda_precio_cup_${index}`)}
                                     onBlur={() => setFocusedField(null)}
                                     disabled={isViewMode && !canEditService}
@@ -1316,16 +1325,16 @@ export default function ServicioFormPage() {
                                     Precio USD
                                   </label>
                                   <input
-                                    type="number"
-                                    step="0.00001"
+                                    type="text"
+                                    inputMode="decimal"
                                     className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                    style={{ 
-                                      backgroundColor: colors.surface, 
-                                      color: colors.onSurface, 
+                                    style={{
+                                      backgroundColor: colors.surface,
+                                      color: colors.onSurface,
                                       borderColor: colors.outlineVariant
                                     }}
                                     value={getFormattedValue(tiendaServicio.precio_usd, `tienda_precio_usd_${index}`)}
-                                    onChange={(e) => handleTiendaServicioChange(index, 'precio_usd', e.target.value)}
+                                    onChange={(e) => handleTiendaServicioChange(index, 'precio_usd', handleNumericInput(e.target.value))}
                                     onFocus={() => setFocusedField(`tienda_precio_usd_${index}`)}
                                     onBlur={() => setFocusedField(null)}
                                     disabled={isViewMode && !canEditService}
@@ -1488,7 +1497,7 @@ export default function ServicioFormPage() {
 
       {/* Componente Selector Modal */}
       {showComponenteSelectorModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 p-4">
           <div 
             className="rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col"
             style={{ backgroundColor: colors.surface, borderColor: colors.outlineVariant, borderWidth: '1px' }}

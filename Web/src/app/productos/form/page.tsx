@@ -28,11 +28,11 @@ import {
   XCircle,
   Package,
   ArrowRightLeft,
+  Info,
+  AlertTriangle,
   Box,
   ShoppingCart,
-  Info,
   RefreshCw,
-  AlertTriangle,
   ArrowDown
 } from 'lucide-react';
 
@@ -87,11 +87,66 @@ export default function ProductoFormPage() {
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showBarcodeScannerModal, setShowBarcodeScannerModal] = useState(false);
   const [showCameraModal, setShowCameraModal] = useState(false);
+  const [showAlertInfoModal, setShowAlertInfoModal] = useState(false);
+  const [justReturnedFromScanner, setJustReturnedFromScanner] = useState(false);
+  const [imagenModificada, setImagenModificada] = useState(false);
+  const scannedCodesRef = useRef<Array<{ codigo_barras_ean: string; nota: string | null }> | null>(null);
   const barcodeVideoRef = useRef<HTMLVideoElement>(null);
   const barcodeStreamRef = useRef<MediaStream | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Stop all camera streams when component mounts (in case they're still active from barcode-scanner)
+  useEffect(() => {
+    const stopAllStreams = () => {
+      // Stop barcode scanner stream
+      if (barcodeStreamRef.current) {
+        barcodeStreamRef.current.getTracks().forEach(track => track.stop());
+        barcodeStreamRef.current = null;
+      }
+      // Stop camera stream
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(track => track.stop());
+        cameraStreamRef.current = null;
+      }
+      // Force stop all video tracks in the browser
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+        navigator.mediaDevices.enumerateDevices().then(devices => {
+          devices.forEach(device => {
+            if (device.kind === 'videoinput') {
+              // Get all media streams and stop their video tracks
+              const videoElements = document.querySelectorAll('video');
+              videoElements.forEach(video => {
+                if (video.srcObject instanceof MediaStream) {
+                  video.srcObject.getTracks().forEach(track => {
+                    if (track.kind === 'video') {
+                      track.stop();
+                    }
+                  });
+                  video.srcObject = null;
+                }
+              });
+            }
+          });
+        }).catch(() => {});
+      }
+    };
+
+    stopAllStreams();
+
+    return () => {
+      // Cleanup on unmount
+      if (barcodeStreamRef.current) {
+        barcodeStreamRef.current.getTracks().forEach(track => track.stop());
+        barcodeStreamRef.current = null;
+      }
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(track => track.stop());
+        cameraStreamRef.current = null;
+      }
+    };
+  }, []);
   const [priceInputTexts, setPriceInputTexts] = useState<{ [key: number]: { precio_cup?: string; precio_usd?: string; costo_cup?: string; costo_usd?: string } }>({});
   const [generalPriceInputTexts, setGeneralPriceInputTexts] = useState<{ precio_cup?: string; precio_usd?: string; costo_cup?: string; costo_usd?: string }>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,12 +166,12 @@ export default function ProductoFormPage() {
     if (value === null || value === '' || value === undefined) return '';
     return parseFloat(String(value)).toFixed(2);
   };
-  
+
   const formatTo5Decimals = (value: number | null | string): string => {
     if (value === null || value === '' || value === undefined) return '';
     return parseFloat(String(value)).toFixed(5);
   };
-  
+
   const getFormattedValue = (value: number | null | string, fieldName: string): string => {
     if (focusedField === fieldName) {
       // When focused, show raw value without formatting
@@ -124,6 +179,15 @@ export default function ProductoFormPage() {
       return String(value);
     }
     return formatTo2Decimals(value);
+  };
+
+  // Handler para validar input numérico (solo permite números y punto decimal)
+  const handleNumericInput = (value: string): string => {
+    // Allow only numbers and one decimal point
+    const numericValue = value.replace(/[^0-9.]/g, '');
+    // Ensure only one decimal point
+    const parts = numericValue.split('.');
+    return parts.length > 2 ? parts[0] + '.' + parts.slice(1).join('') : numericValue;
   };
 
   // Load custom categories from config and database categories
@@ -246,6 +310,7 @@ export default function ProductoFormPage() {
       const reader = new FileReader();
       reader.onloadend = () => {
         setFormData(prev => ({ ...prev, imagen: reader.result as string }));
+        setImagenModificada(true);
       };
       reader.readAsDataURL(file);
     }
@@ -294,6 +359,7 @@ export default function ProductoFormPage() {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = canvas.toDataURL('image/jpeg', 0.8);
         setFormData(prev => ({ ...prev, imagen: imageData }));
+        setImagenModificada(true);
       }
     }
     handleCloseCamera();
@@ -397,19 +463,7 @@ export default function ProductoFormPage() {
   // Check for scanned codes when returning from barcode scanner
   useEffect(() => {
     const checkScannedCodes = () => {
-      // First, restore form data if returning from barcode scanner
-      const savedFormData = sessionStorage.getItem('productoFormData');
-      if (savedFormData) {
-        try {
-          const parsedFormData = JSON.parse(savedFormData);
-          setFormData(parsedFormData);
-          sessionStorage.removeItem('productoFormData');
-        } catch (error) {
-          console.error('Error parsing saved form data:', error);
-        }
-      }
-
-      // Then check for scanned codes
+      // Check for scanned codes (this takes priority)
       const scannedCodes = sessionStorage.getItem('scannedCodes');
       if (scannedCodes) {
         try {
@@ -421,10 +475,41 @@ export default function ProductoFormPage() {
           console.error('Error parsing scanned codes:', error);
         }
       }
+
+      // Then restore form data if returning from barcode scanner (but don't overwrite codigoList if we just updated it)
+      const savedFormData = sessionStorage.getItem('productoFormData');
+      if (savedFormData) {
+        try {
+          const parsedFormData = JSON.parse(savedFormData);
+          // Only restore if we didn't just update codigoList from scanned codes
+          if (!scannedCodes) {
+            setFormData(parsedFormData);
+          }
+          sessionStorage.removeItem('productoFormData');
+        } catch (error) {
+          console.error('Error parsing saved form data:', error);
+        }
+      }
     };
 
-    checkScannedCodes();
-  }, []);
+    // Only run this if NOT in edit mode (for add mode)
+    if (isAddMode) {
+      checkScannedCodes();
+
+      // Also check when page becomes visible (user returns from barcode-scanner)
+      const handleVisibilityChange = () => {
+        if (!document.hidden) {
+          checkScannedCodes();
+        }
+      };
+
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
+    }
+  }, [isAddMode]);
 
   // Auto-generate suffix when name changes (only for new products or when suffix is empty)
   useEffect(() => {
@@ -570,14 +655,45 @@ export default function ProductoFormPage() {
     if (!id) return;
     try {
       setIsFetchingProducto(true);
-      const producto = await getProductoById(id);
       
+      // Check if we're returning from scanner - if so, wait a bit for sessionStorage to be available
+      const returningFromScanner = sessionStorage.getItem('returningFromScanner');
+      
+      if (returningFromScanner === 'true') {
+        // Longer delay to ensure sessionStorage is populated
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const scannedCodesAfterDelay = sessionStorage.getItem('scannedCodes');
+        
+        // Store scanned codes in ref for subsequent fetchProducto calls
+        if (scannedCodesAfterDelay) {
+          scannedCodesRef.current = JSON.parse(scannedCodesAfterDelay);
+        }
+        
+        sessionStorage.removeItem('returningFromScanner');
+      }
+
+      const producto = await getProductoById(id);
+
+      // Check if we have scanned codes from barcode-scanner
+      const scannedCodes = sessionStorage.getItem('scannedCodes');
+
       // Extract cost from first tienda if general cost is not available
       const tiendaList = producto.tiendas_servicio || producto.tiendas_producto || [];
       const firstTienda = tiendaList.length > 0 ? tiendaList[0] : null;
       
       const imagenValue = producto.producto?.imagen || producto.imagen || null;
       
+      // Use scanned codes if available, otherwise use API codes
+      let codigoListToUse;
+      if (scannedCodes) {
+        codigoListToUse = JSON.parse(scannedCodes);
+      } else if (scannedCodesRef.current) {
+        // If we already processed scanned codes but sessionStorage was cleared, use the ref
+        codigoListToUse = scannedCodesRef.current;
+      } else {
+        codigoListToUse = producto.codigos || [];
+      }
+
       setFormData({
         nombre: producto.nombre || '',
         categoria: producto.categoria || '',
@@ -587,13 +703,18 @@ export default function ProductoFormPage() {
         isVencible: producto.producto?.isVencible !== undefined ? producto.producto.isVencible : (producto.isVencible || false),
         unidad_medida: producto.producto?.unidad_medida || producto.unidad_medida || '',
         imagen: imagenValue,
-        codigoList: producto.codigos || [],
+        codigoList: codigoListToUse,
         productoTiendaList: tiendaList,
         precio_cup_general: producto.precio_cup_general || null,
         precio_usd_general: producto.precio_usd_general || null,
         costo_cup_general: producto.costo_cup_general ?? firstTienda?.costo_cup ?? null,
         costo_usd_general: producto.costo_usd_general ?? firstTienda?.costo_usd ?? null,
       });
+
+      // Clean up scanned codes after using them (only on first successful use)
+      if (scannedCodes) {
+        sessionStorage.removeItem('scannedCodes');
+      }
 
       if (producto.codigos && producto.codigos.length > 0) {
         setIsCodesExpanded(true);
@@ -720,13 +841,18 @@ export default function ProductoFormPage() {
         sufijo: formData.sufijo || null,
         isVencible: formData.isVencible,
         unidad_medida: formData.unidad_medida || null,
-        imagen: (() => {
-          // Only send image if it's base64 or full URL, not relative path
-          if (!formData.imagen) return undefined;
-          const isBase64 = formData.imagen.startsWith('data:');
-          const isFullUrl = formData.imagen.startsWith('http://') || formData.imagen.startsWith('https://');
-          return (isBase64 || isFullUrl) ? formData.imagen : undefined;
-        })(),
+        ...(isEditMode && !imagenModificada ? {} : { 
+          imagen: (() => {
+            // If imagen is explicitly null (user removed it), send empty string to delete it
+            if (formData.imagen === null) return '';
+            // If no imagen, don't send the field
+            if (!formData.imagen) return undefined;
+            // Only send image if it's base64 or full URL, not relative path
+            const isBase64 = formData.imagen.startsWith('data:');
+            const isFullUrl = formData.imagen.startsWith('http://') || formData.imagen.startsWith('https://');
+            return (isBase64 || isFullUrl) ? formData.imagen : undefined;
+          })()
+        }),
         codigoList: formData.codigoList,
         productoTiendaList,
       };
@@ -1395,7 +1521,10 @@ export default function ProductoFormPage() {
                           {!isReadOnly && (
                             <button
                               className="absolute -top-2 -right-2 p-1 rounded-full bg-red-500 text-white"
-                              onClick={() => setFormData(prev => ({ ...prev, imagen: null }))}
+                              onClick={() => {
+                                setFormData(prev => ({ ...prev, imagen: null }));
+                                setImagenModificada(true);
+                              }}
                             >
                               <Trash2 size={14} />
                             </button>
@@ -1547,6 +1676,42 @@ export default function ProductoFormPage() {
                   </div>
                 )}
 
+                {/* Alert Info Modal */}
+                {showAlertInfoModal && (
+                  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                    <div className="rounded-2xl p-6 max-w-md w-full shadow-2xl" style={{ backgroundColor: colors.surface }}>
+                      <div className="flex justify-between items-center mb-4">
+                        <h3 className="text-lg font-bold" style={{ color: colors.onSurface, fontFamily: 'Hanken Grotesk, sans-serif' }}>
+                          Información sobre Cantidad Alerta
+                        </h3>
+                        <button
+                          onClick={() => setShowAlertInfoModal(false)}
+                          className="p-2 rounded-lg hover:bg-black/5 transition-colors"
+                        >
+                          <X size={20} style={{ color: colors.outline }} />
+                        </button>
+                      </div>
+                      <div className="space-y-3">
+                        <p className="text-sm" style={{ color: colors.onSurface, fontFamily: 'Inter, sans-serif' }}>
+                          El número que ingreses en el campo "Cantidad Alerta" se usará para alertarte cuando el stock de este producto en esta tienda sea igual o menor a esta cantidad.
+                        </p>
+                        <p className="text-sm" style={{ color: colors.onSurface, fontFamily: 'Inter, sans-serif' }}>
+                          Por ejemplo, si estableces el valor en 10, recibirás una alerta cuando el stock del producto en esta tienda sea de 10 unidades o menos.
+                        </p>
+                      </div>
+                      <div className="mt-6 flex justify-end">
+                        <button
+                          onClick={() => setShowAlertInfoModal(false)}
+                          className="px-4 py-2 rounded-lg transition-colors hover:opacity-80"
+                          style={{ backgroundColor: colors.primary, color: isDarkMode ? colors.background : '#FFFFFF' }}
+                        >
+                          Entendido
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Cost fields (only for canViewCosts) */}
                 {canViewCosts && (
                   <div className="grid grid-cols-2 gap-3 mb-4">
@@ -1558,18 +1723,21 @@ export default function ProductoFormPage() {
                         Costo CUP
                       </label>
                       <input
-                        type="number"
-                        step="0.00001"
+                        type="text"
+                        inputMode="decimal"
                         className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          color: colors.onSurface, 
+                        style={{
+                          backgroundColor: colors.background,
+                          color: colors.onSurface,
                           borderColor: colors.outlineVariant,
                           fontFamily: 'Inter, sans-serif'
                         }}
                         placeholder="Costo CUP"
                         value={getFormattedValue(formData.costo_cup_general, 'costo_cup_general')}
-                        onChange={(e) => handleGeneralPriceChange('costo_cup_general', parseFloat(e.target.value) || null)}
+                        onChange={(e) => {
+                          const validatedValue = handleNumericInput(e.target.value);
+                          handleGeneralPriceChange('costo_cup_general', parseFloat(validatedValue) || null);
+                        }}
                         onFocus={() => setFocusedField('costo_cup_general')}
                         onBlur={() => setFocusedField(null)}
                         disabled={isReadOnly}
@@ -1583,18 +1751,21 @@ export default function ProductoFormPage() {
                         Costo USD
                       </label>
                       <input
-                        type="number"
-                        step="0.00001"
+                        type="text"
+                        inputMode="decimal"
                         className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          color: colors.onSurface, 
+                        style={{
+                          backgroundColor: colors.background,
+                          color: colors.onSurface,
                           borderColor: colors.outlineVariant,
                           fontFamily: 'Inter, sans-serif'
                         }}
                         placeholder="Costo USD"
                         value={getFormattedValue(formData.costo_usd_general, 'costo_usd_general')}
-                        onChange={(e) => handleGeneralPriceChange('costo_usd_general', parseFloat(e.target.value) || null)}
+                        onChange={(e) => {
+                          const validatedValue = handleNumericInput(e.target.value);
+                          handleGeneralPriceChange('costo_usd_general', parseFloat(validatedValue) || null);
+                        }}
                         onFocus={() => setFocusedField('costo_usd_general')}
                         onBlur={() => setFocusedField(null)}
                         disabled={isReadOnly}
@@ -1794,17 +1965,20 @@ export default function ProductoFormPage() {
                       Precio CUP
                     </label>
                     <input
-                      type="number"
-                      step="0.00001"
+                      type="text"
+                      inputMode="decimal"
                       className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                      style={{ 
-                        backgroundColor: colors.background, 
-                        color: colors.onSurface, 
+                      style={{
+                        backgroundColor: colors.background,
+                        color: colors.onSurface,
                         borderColor: colors.outlineVariant
                       }}
                       placeholder="Precio CUP"
                       value={getFormattedValue(formData.precio_cup_general, 'precio_cup_general')}
-                      onChange={(e) => handleGeneralPriceChange('precio_cup_general', e.target.value === '' ? null : parseFloat(e.target.value))}
+                      onChange={(e) => {
+                        const validatedValue = handleNumericInput(e.target.value);
+                        handleGeneralPriceChange('precio_cup_general', validatedValue === '' ? null : parseFloat(validatedValue));
+                      }}
                       onFocus={() => setFocusedField('precio_cup_general')}
                       onBlur={() => {
                         setFocusedField(null);
@@ -1818,17 +1992,20 @@ export default function ProductoFormPage() {
                       Precio USD
                     </label>
                     <input
-                      type="number"
-                      step="0.00001"
+                      type="text"
+                      inputMode="decimal"
                       className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                      style={{ 
-                        backgroundColor: colors.background, 
-                        color: colors.onSurface, 
+                      style={{
+                        backgroundColor: colors.background,
+                        color: colors.onSurface,
                         borderColor: colors.outlineVariant
                       }}
                       placeholder="Precio USD"
                       value={getFormattedValue(formData.precio_usd_general, 'precio_usd_general')}
-                      onChange={(e) => handleGeneralPriceChange('precio_usd_general', e.target.value === '' ? null : parseFloat(e.target.value))}
+                      onChange={(e) => {
+                        const validatedValue = handleNumericInput(e.target.value);
+                        handleGeneralPriceChange('precio_usd_general', validatedValue === '' ? null : parseFloat(validatedValue));
+                      }}
                       onFocus={() => setFocusedField('precio_usd_general')}
                       onBlur={() => {
                         setFocusedField(null);
@@ -1916,16 +2093,16 @@ export default function ProductoFormPage() {
                                     Precio CUP
                                   </label>
                                   <input
-                                    type="number"
-                                    step="0.00001"
+                                    type="text"
+                                    inputMode="decimal"
                                     className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                    style={{ 
-                                      backgroundColor: colors.surface, 
-                                      color: colors.onSurface, 
+                                    style={{
+                                      backgroundColor: colors.surface,
+                                      color: colors.onSurface,
                                       borderColor: colors.outlineVariant
                                     }}
                                     value={getFormattedValue(tiendaProducto.precio_cup, `tienda_precio_cup_${index}`)}
-                                    onChange={(e) => handleTiendaProductoChange(index, 'precio_cup', e.target.value)}
+                                    onChange={(e) => handleTiendaProductoChange(index, 'precio_cup', handleNumericInput(e.target.value))}
                                     onFocus={() => setFocusedField(`tienda_precio_cup_${index}`)}
                                     onBlur={() => setFocusedField(null)}
                                     disabled={isReadOnly}
@@ -1936,16 +2113,16 @@ export default function ProductoFormPage() {
                                     Precio USD
                                   </label>
                                   <input
-                                    type="number"
-                                    step="0.00001"
+                                    type="text"
+                                    inputMode="decimal"
                                     className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                    style={{ 
-                                      backgroundColor: colors.surface, 
-                                      color: colors.onSurface, 
+                                    style={{
+                                      backgroundColor: colors.surface,
+                                      color: colors.onSurface,
                                       borderColor: colors.outlineVariant
                                     }}
                                     value={getFormattedValue(tiendaProducto.precio_usd, `tienda_precio_usd_${index}`)}
-                                    onChange={(e) => handleTiendaProductoChange(index, 'precio_usd', e.target.value)}
+                                    onChange={(e) => handleTiendaProductoChange(index, 'precio_usd', handleNumericInput(e.target.value))}
                                     onFocus={() => setFocusedField(`tienda_precio_usd_${index}`)}
                                     onBlur={() => setFocusedField(null)}
                                     disabled={isReadOnly}
@@ -1959,20 +2136,27 @@ export default function ProductoFormPage() {
                                   <label className="block text-xs font-medium mb-1 flex items-center gap-1" style={{ color: colors.outline }}>
                                     Cantidad Alerta
                                     <AlertTriangle size={12} style={{ color: colors.outline }} />
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowAlertInfoModal(true)}
+                                      className="cursor-pointer hover:opacity-80 transition-opacity"
+                                    >
+                                      <Info size={12} style={{ color: colors.primary }} />
+                                    </button>
                                   </label>
                                   <input
-                                    type="number"
-                                    step="0.01"
+                                    type="text"
+                                    inputMode="decimal"
                                     className="w-full rounded-lg px-3 py-2 border focus:outline-none focus:ring-2"
-                                    style={{ 
-                                      backgroundColor: colors.surface, 
-                                      color: colors.onSurface, 
+                                    style={{
+                                      backgroundColor: colors.surface,
+                                      color: colors.onSurface,
                                       borderColor: colors.outlineVariant
                                     }}
                                     value={tiendaProducto.cantidad_alerta !== null && !isNaN(parseFloat(String(tiendaProducto.cantidad_alerta)))
                                       ? String(tiendaProducto.cantidad_alerta)
                                       : ''}
-                                    onChange={(e) => handleTiendaProductoChange(index, 'cantidad_alerta', e.target.value)}
+                                    onChange={(e) => handleTiendaProductoChange(index, 'cantidad_alerta', handleNumericInput(e.target.value))}
                                     disabled={isReadOnly}
                                     placeholder="Opcional"
                                   />
