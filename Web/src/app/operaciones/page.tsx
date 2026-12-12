@@ -580,12 +580,12 @@ export default function OperacionesPage() {
           marginTop: '80px',
           marginRight: 'auto',
           marginBottom: '0',
-          marginLeft: 'auto',
+          marginLeft: isDesktop ? '120px' : 'auto',
           paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
           paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
           paddingBottom: '120px',
           paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
-          maxWidth: isDesktop ? '1400px' : '100%',
+          maxWidth: isDesktop ? 'calc(100% - 120px)' : '100%',
         }}>
           {/* Desktop Layout */}
           {isDesktop ? (

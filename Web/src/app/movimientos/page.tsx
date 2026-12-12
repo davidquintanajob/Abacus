@@ -442,7 +442,7 @@ export default function MovimientosPage() {
         paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
         paddingBottom: '40px',
         paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
-        maxWidth: isDesktop ? '1400px' : '100%',
+        maxWidth: isDesktop ? 'calc(100% - 120px)' : '100%',
       }}>
         {/* Page Title */}
         <h1

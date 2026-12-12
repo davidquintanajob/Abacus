@@ -194,9 +194,12 @@ export default function ProductosPage() {
             duration: 6000
           });
         }
-      } catch (error) {
+      } catch (error: any) {
         // Silently fail on alert check - don't show error to user
-        console.error('Error fetching stock alerts:', error);
+        // Only log if it's not a network error (which can happen intermittently)
+        if (error.message !== 'Network Error') {
+          console.error('Error fetching stock alerts:', error);
+        }
       }
     };
 
@@ -1486,12 +1489,12 @@ export default function ProductosPage() {
           marginTop: '80px',
           marginRight: 'auto',
           marginBottom: '0',
-          marginLeft: 'auto',
+          marginLeft: isDesktop ? '120px' : 'auto',
           paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
           paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
           paddingBottom: '120px',
           paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
-          maxWidth: isDesktop ? '1400px' : '100%',
+          maxWidth: isDesktop ? 'calc(100% - 120px)' : '100%',
         }}>
           {/* Desktop Layout */}
           {isDesktop ? (

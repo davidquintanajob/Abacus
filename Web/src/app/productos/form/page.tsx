@@ -76,7 +76,7 @@ export default function ProductoFormPage() {
     unidad_medida: '',
     imagen: null as string | null,
     codigoList: [] as Array<{ codigo_barras_ean: string; nota: string | null }>,
-    productoTiendaList: [] as Array<{ id_tienda: number; id_servicio_tienda?: number; id_servicio?: number; precio_cup: number | null; precio_usd: number | null; costo_cup: number | null; costo_usd: number | null; cantidad_alerta: number | null }>,
+    productoTiendaList: [] as Array<{ id_tienda: number; id_servicio_tienda?: number; id_servicio?: number; precio_cup: number | null; precio_usd: number | null; costo_cup: number | null; costo_usd: number | null; cantidad_alerta: number | null; cantidad: number | null }>,
     precio_cup_general: null as number | null,
     precio_usd_general: null as number | null,
     costo_cup_general: null as number | null,
@@ -91,6 +91,7 @@ export default function ProductoFormPage() {
   const [justReturnedFromScanner, setJustReturnedFromScanner] = useState(false);
   const [imagenModificada, setImagenModificada] = useState(false);
   const scannedCodesRef = useRef<Array<{ codigo_barras_ean: string; nota: string | null }> | null>(null);
+  const hasProcessedScannedCodesRef = useRef(false);
   const barcodeVideoRef = useRef<HTMLVideoElement>(null);
   const barcodeStreamRef = useRef<MediaStream | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
@@ -378,6 +379,10 @@ export default function ProductoFormPage() {
     sessionStorage.setItem('productoFormData', JSON.stringify(formData));
     // Store existing codes in sessionStorage
     sessionStorage.setItem('existingCodes', JSON.stringify(formData.codigoList));
+    // Store expansion state - only save if it's true, otherwise don't save it
+    if (isCodesExpanded) {
+      sessionStorage.setItem('isCodesExpanded', JSON.stringify(isCodesExpanded));
+    }
     // Navigate to barcode scanner page
     router.push('/barcode-scanner');
   };
@@ -439,6 +444,7 @@ export default function ProductoFormPage() {
   const [newNota, setNewNota] = useState('');
   const [isCodesExpanded, setIsCodesExpanded] = useState(false);
   const [isPricesExpanded, setIsPricesExpanded] = useState(false);
+  const [isStockExpanded, setIsStockExpanded] = useState(true);
   const [showExpirationAlert, setShowExpirationAlert] = useState(false);
   const [expirationAlertData, setExpirationAlertData] = useState<{ productoId: string | null; message: string } | null>(null);
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -463,14 +469,24 @@ export default function ProductoFormPage() {
   // Check for scanned codes when returning from barcode scanner
   useEffect(() => {
     const checkScannedCodes = () => {
+      // If we already processed scanned codes, don't do anything
+      if (hasProcessedScannedCodesRef.current) {
+        return;
+      }
+      
       // Check for scanned codes (this takes priority)
       const scannedCodes = sessionStorage.getItem('scannedCodes');
+      
       if (scannedCodes) {
         try {
           const codes = JSON.parse(scannedCodes);
           setFormData(prev => ({ ...prev, codigoList: codes }));
           sessionStorage.removeItem('scannedCodes');
+          setIsCodesExpanded(true);
+          hasProcessedScannedCodesRef.current = true;
           showToast({ type: 'success', message: `${codes.length} códigos agregados` });
+          // Don't restore formData when we have scanned codes - we already set the codes
+          return;
         } catch (error) {
           console.error('Error parsing scanned codes:', error);
         }
@@ -478,16 +494,34 @@ export default function ProductoFormPage() {
 
       // Then restore form data if returning from barcode scanner (but don't overwrite codigoList if we just updated it)
       const savedFormData = sessionStorage.getItem('productoFormData');
+      
       if (savedFormData) {
         try {
           const parsedFormData = JSON.parse(savedFormData);
           // Only restore if we didn't just update codigoList from scanned codes
           if (!scannedCodes) {
             setFormData(parsedFormData);
+            // Expand codes section if there are codes
+            if (parsedFormData.codigoList && parsedFormData.codigoList.length > 0) {
+              setIsCodesExpanded(true);
+            }
           }
           sessionStorage.removeItem('productoFormData');
         } catch (error) {
           console.error('Error parsing saved form data:', error);
+        }
+      }
+
+      // Restore expansion state (only if we didn't have scanned codes)
+      const savedExpansionState = sessionStorage.getItem('isCodesExpanded');
+      
+      if (savedExpansionState) {
+        try {
+          const parsedExpansionState = JSON.parse(savedExpansionState);
+          setIsCodesExpanded(parsedExpansionState);
+          sessionStorage.removeItem('isCodesExpanded');
+        } catch (error) {
+          console.error('Error parsing expansion state:', error);
         }
       }
     };
@@ -694,6 +728,19 @@ export default function ProductoFormPage() {
         codigoListToUse = producto.codigos || [];
       }
 
+      // Map tiendaList to include cantidad field for stock display
+      const productoTiendaList = tiendaList.map((tienda: any) => ({
+        id_tienda: tienda.id_tienda,
+        id_servicio_tienda: tienda.id_servicio_tienda,
+        id_servicio: tienda.id_servicio,
+        precio_cup: tienda.precio_cup,
+        precio_usd: tienda.precio_usd,
+        costo_cup: tienda.costo_cup,
+        costo_usd: tienda.costo_usd,
+        cantidad_alerta: tienda.cantidad_alerta,
+        cantidad: tienda.cantidad || 0,
+      }));
+
       setFormData({
         nombre: producto.nombre || '',
         categoria: producto.categoria || '',
@@ -704,7 +751,7 @@ export default function ProductoFormPage() {
         unidad_medida: producto.producto?.unidad_medida || producto.unidad_medida || '',
         imagen: imagenValue,
         codigoList: codigoListToUse,
-        productoTiendaList: tiendaList,
+        productoTiendaList,
         precio_cup_general: producto.precio_cup_general || null,
         precio_usd_general: producto.precio_usd_general || null,
         costo_cup_general: producto.costo_cup_general ?? firstTienda?.costo_cup ?? null,
@@ -954,6 +1001,7 @@ export default function ProductoFormPage() {
       costo_cup: formData.costo_cup_general || 0,
       costo_usd: formData.costo_usd_general || 0,
       cantidad_alerta: null,
+      cantidad: null,
     }));
 
     setFormData(prev => ({
@@ -1086,6 +1134,7 @@ export default function ProductoFormPage() {
           costo_cup: formData.costo_cup_general || 0,
           costo_usd: formData.costo_usd_general || 0,
           cantidad_alerta: null,
+          cantidad: null,
         }));
         
         setFormData(prev => ({
@@ -1111,6 +1160,7 @@ export default function ProductoFormPage() {
           costo_cup: formData.costo_cup_general || 0,
           costo_usd: formData.costo_usd_general || 0,
           cantidad_alerta: null,
+          cantidad: null,
         }));
         
         // Update existing entries - only update prices that are defined
@@ -2196,6 +2246,98 @@ export default function ProductoFormPage() {
                   </>
                 )}
               </div>
+
+              {/* Stock por Tienda Section - Only show in view/edit mode */}
+              {isEditMode && (
+                <div 
+                  className="rounded-2xl p-5 mb-6 shadow-lg"
+                  style={{ backgroundColor: colors.surface }}
+                >
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 
+                      className="text-lg font-bold"
+                      style={{ color: colors.onSurface, fontFamily: 'Hanken Grotesk, sans-serif' }}
+                    >
+                      Stock por Tienda
+                    </h2>
+                    <button
+                      className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors hover:opacity-80"
+                      style={{ backgroundColor: isDarkMode ? colors.primaryContainer : '#E3F2FD', borderColor: colors.primary, border: '1px solid' }}
+                      onClick={() => setIsStockExpanded(!isStockExpanded)}
+                    >
+                      {isStockExpanded ? <ChevronUp size={18} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} /> : <ChevronDown size={18} style={{ color: isDarkMode ? colors.primary : '#1976D2' }} />}
+                    </button>
+                  </div>
+
+                  {isStockExpanded && (
+                    <>
+                      {formData.productoTiendaList.length === 0 ? (
+                        <p className="text-sm text-center py-4" style={{ color: colors.outline }}>
+                          No hay stock disponible
+                        </p>
+                      ) : (
+                        <div className="space-y-3 mb-4">
+                          {formData.productoTiendaList.map((tiendaProducto, index) => {
+                            const tienda = tiendas.find(t => t.id_tienda === tiendaProducto.id_tienda);
+                            if (!tienda || !tienda.activo) return null;
+                            
+                            const userRole = user?.rol?.toLowerCase();
+                            const canViewThisStore = 
+                              userRole === 'administrador' ||
+                              (userRole === 'dependiente' && permissions?.dependiente) ||
+                              (userRole === 'almacenero' && permissions?.almacenero) ||
+                              (userRole === 'económico' && permissions?.economico) ||
+                              (user?.id_tienda === tienda.id_tienda);
+                            
+                            if (!canViewThisStore) return null;
+                            
+                            return (
+                              <div 
+                                key={index}
+                                className="flex items-center justify-between p-3 rounded-lg"
+                                style={{ backgroundColor: colors.background, borderColor: colors.outlineVariant, borderWidth: '1px' }}
+                              >
+                                <span 
+                                  className="font-medium text-sm"
+                                  style={{ color: colors.onSurface }}
+                                >
+                                  {tienda.nombre}
+                                </span>
+                                <div 
+                                  className="px-3 py-1 rounded-full text-xs font-semibold"
+                                  style={{ 
+                                    backgroundColor: (tiendaProducto.cantidad || 0) > 0 ? colors.primaryContainer : colors.errorContainer,
+                                    color: (tiendaProducto.cantidad || 0) > 0 && !isDarkMode ? '#FFFFFF' : ((tiendaProducto.cantidad || 0) > 0 ? colors.primary : colors.error)
+                                  }}
+                                >
+                                  {tiendaProducto.cantidad !== null && tiendaProducto.cantidad !== undefined && !isNaN(parseFloat(String(tiendaProducto.cantidad)))
+                                    ? parseFloat(String(tiendaProducto.cantidad)).toFixed(2) 
+                                    : '0.00'}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {formData.productoTiendaList.filter((tp, idx) => {
+                        const tienda = tiendas.find(t => t.id_tienda === tp.id_tienda);
+                        if (!tienda || !tienda.activo) return false;
+                        
+                        const userRole = user?.rol?.toLowerCase();
+                        return userRole === 'administrador' ||
+                          (userRole === 'dependiente' && permissions?.dependiente) ||
+                          (userRole === 'almacenero' && permissions?.almacenero) ||
+                          (userRole === 'económico' && permissions?.economico) ||
+                          (user?.id_tienda === tienda.id_tienda);
+                      }).length === 0 && (
+                        <p className="text-sm text-center py-4" style={{ color: colors.outline }}>
+                          No hay tiendas visibles con stock
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* Action Buttons */}
               {!isReadOnly && (

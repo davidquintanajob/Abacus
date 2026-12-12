@@ -445,7 +445,7 @@ export default function SalidaFormPage() {
           marginTop: '80px',
           marginRight: 'auto',
           marginBottom: '0',
-          marginLeft: 'auto',
+          marginLeft: isDesktop ? '120px' : 'auto',
           paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
           paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
           paddingBottom: '120px',

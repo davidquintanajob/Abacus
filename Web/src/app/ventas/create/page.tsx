@@ -1007,8 +1007,8 @@ const VentasCreatePage = () => {
         paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
         paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
         paddingBottom: '40px',
-        maxWidth: isDesktop ? '900px' : '100%',
-        marginLeft: 'auto',
+        maxWidth: isDesktop ? 'calc(100% - 120px)' : '100%',
+        marginLeft: isDesktop ? '120px' : 'auto',
         marginRight: 'auto',
       }}>
         {/* Scanner Section */}

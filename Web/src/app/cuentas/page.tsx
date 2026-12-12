@@ -178,12 +178,12 @@ function CuentasPage() {
           marginTop: '80px',
           marginRight: 'auto',
           marginBottom: '0',
-          marginLeft: 'auto',
+          marginLeft: isDesktop ? '120px' : 'auto',
           paddingTop: '20px',
           paddingRight: '40px',
           paddingBottom: '120px',
           paddingLeft: '40px',
-          maxWidth: '1400px',
+          maxWidth: isDesktop ? 'calc(100% - 120px)' : '100%',
         }}>
           {/* Page Title */}
           <h1

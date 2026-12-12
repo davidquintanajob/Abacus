@@ -410,7 +410,7 @@ export default function HomePage() {
         paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
         paddingBottom: '120px',
         paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
-        maxWidth: isDesktop ? '1400px' : '100%',
+        maxWidth: isDesktop ? 'calc(100% - 120px)' : '100%',
       }}>
         {/* Header / Bienvenida */}
         <div style={{ marginBottom: '24px' }}>
