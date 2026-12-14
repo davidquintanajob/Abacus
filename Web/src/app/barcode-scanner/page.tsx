@@ -185,20 +185,28 @@ export default function BarcodeScannerPage() {
         handleGunScannerCode(gunScannerInput.trim());
         setGunScannerInput('');
       }
-    };
-
-    // Keep the gun scanner input focused when not in manual mode
-    const focusInterval = setInterval(() => {
+      // Focus the gun scanner input when keyboard activity is detected (pistola de códigos)
+      // This prevents stealing focus from buttons while allowing gun scanner to work
       if (!isManualMode && gunScannerInputRef.current && document.activeElement !== gunScannerInputRef.current) {
-        gunScannerInputRef.current.focus();
+        // Only focus if the active element is not a button or interactive element
+        const activeElement = document.activeElement as HTMLElement;
+        const isInteractiveElement = activeElement && (
+          activeElement.tagName === 'BUTTON' ||
+          activeElement.tagName === 'INPUT' ||
+          activeElement.tagName === 'TEXTAREA' ||
+          activeElement.tagName === 'SELECT' ||
+          activeElement.getAttribute('role') === 'button'
+        );
+        if (!isInteractiveElement) {
+          gunScannerInputRef.current.focus();
+        }
       }
-    }, 100);
+    };
 
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      clearInterval(focusInterval);
     };
   }, [gunScannerInput, isManualMode]);
 

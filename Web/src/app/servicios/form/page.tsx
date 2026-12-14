@@ -79,6 +79,7 @@ export default function ServicioFormPage() {
   
   // Estados para formateo de precios/costos
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
   
   // Funciones de formateo
   const formatTo2Decimals = (value: number | null | string): string => {
@@ -93,9 +94,8 @@ export default function ServicioFormPage() {
   
   const getFormattedValue = (value: number | null | string, fieldName: string): string => {
     if (focusedField === fieldName) {
-      // When focused, show raw value without formatting
-      if (value === null || value === undefined || value === '') return '';
-      return String(value);
+      // When focused, show the input value (what user is typing)
+      return inputValues[fieldName] || formatTo5Decimals(value);
     }
     return formatTo2Decimals(value);
   };
@@ -165,43 +165,67 @@ export default function ServicioFormPage() {
   };
 
   const handlePrecioCupChange = (value: string) => {
+    setInputValues(prev => ({ ...prev, precio_cup_general: value }));
     const cupValue = parseFloat(value) || null;
     setFormData(prev => ({ ...prev, precio_cup_general: cupValue }));
     
     if (cupValue !== null && exchangeRate !== null && exchangeRate > 0) {
-      const usdValue = cupValue / exchangeRate;
+      const usdValue = parseFloat((cupValue / exchangeRate).toFixed(5));
       setFormData(prev => ({ ...prev, precio_usd_general: usdValue }));
+      setInputValues(prev => ({ ...prev, precio_usd_general: formatTo5Decimals(usdValue) }));
     }
   };
 
   const handlePrecioUsdChange = (value: string) => {
+    setInputValues(prev => ({ ...prev, precio_usd_general: value }));
     const usdValue = parseFloat(value) || null;
     setFormData(prev => ({ ...prev, precio_usd_general: usdValue }));
     
     if (usdValue !== null && exchangeRate !== null && exchangeRate > 0) {
-      const cupValue = usdValue * exchangeRate;
+      const cupValue = parseFloat((usdValue * exchangeRate).toFixed(5));
       setFormData(prev => ({ ...prev, precio_cup_general: cupValue }));
+      setInputValues(prev => ({ ...prev, precio_cup_general: formatTo5Decimals(cupValue) }));
     }
   };
 
   const handleCostoCupChange = (value: string) => {
+    setInputValues(prev => ({ ...prev, costo_cup_general: value }));
     const cupValue = parseFloat(value) || null;
     setFormData(prev => ({ ...prev, costo_cup_general: cupValue }));
     
     if (cupValue !== null && exchangeRate !== null && exchangeRate > 0) {
-      const usdValue = cupValue / exchangeRate;
+      const usdValue = parseFloat((cupValue / exchangeRate).toFixed(5));
       setFormData(prev => ({ ...prev, costo_usd_general: usdValue }));
+      setInputValues(prev => ({ ...prev, costo_usd_general: formatTo5Decimals(usdValue) }));
     }
   };
 
   const handleCostoUsdChange = (value: string) => {
+    setInputValues(prev => ({ ...prev, costo_usd_general: value }));
     const usdValue = parseFloat(value) || null;
     setFormData(prev => ({ ...prev, costo_usd_general: usdValue }));
     
     if (usdValue !== null && exchangeRate !== null && exchangeRate > 0) {
-      const cupValue = usdValue * exchangeRate;
+      const cupValue = parseFloat((usdValue * exchangeRate).toFixed(5));
       setFormData(prev => ({ ...prev, costo_cup_general: cupValue }));
+      setInputValues(prev => ({ ...prev, costo_cup_general: formatTo5Decimals(cupValue) }));
     }
+  };
+
+  const handleFieldFocus = (fieldName: string, currentValue: number | null) => {
+    setFocusedField(fieldName);
+    setInputValues(prev => {
+      // Only set the formatted value if there's no existing input value
+      if (!prev[fieldName]) {
+        return { ...prev, [fieldName]: formatTo5Decimals(currentValue) };
+      }
+      return prev;
+    });
+  };
+
+  const handleFieldBlur = (fieldName: string) => {
+    setFocusedField(null);
+    setInputValues(prev => ({ ...prev, [fieldName]: '' }));
   };
 
   const handleGeneralPriceBlur = () => {
@@ -901,10 +925,8 @@ export default function ServicioFormPage() {
                         placeholder="Costo CUP"
                         value={getFormattedValue(formData.costo_cup_general, 'costo_cup_general')}
                         onChange={(e) => handleCostoCupChange(handleNumericInput(e.target.value))}
-                        onFocus={() => setFocusedField('costo_cup_general')}
-                        onBlur={() => {
-                          setFocusedField(null);
-                        }}
+                        onFocus={() => handleFieldFocus('costo_cup_general', formData.costo_cup_general)}
+                        onBlur={() => handleFieldBlur('costo_cup_general')}
                         disabled={isReadOnly}
                       />
                     </div>
@@ -928,10 +950,8 @@ export default function ServicioFormPage() {
                         placeholder="Costo USD"
                         value={getFormattedValue(formData.costo_usd_general, 'costo_usd_general')}
                         onChange={(e) => handleCostoUsdChange(handleNumericInput(e.target.value))}
-                        onFocus={() => setFocusedField('costo_usd_general')}
-                        onBlur={() => {
-                          setFocusedField(null);
-                        }}
+                        onFocus={() => handleFieldFocus('costo_usd_general', formData.costo_usd_general)}
+                        onBlur={() => handleFieldBlur('costo_usd_general')}
                         disabled={isReadOnly}
                       />
                     </div>
@@ -1190,9 +1210,9 @@ export default function ServicioFormPage() {
                       placeholder="Precio CUP"
                       value={getFormattedValue(formData.precio_cup_general, 'precio_cup_general')}
                       onChange={(e) => handlePrecioCupChange(handleNumericInput(e.target.value))}
-                      onFocus={() => setFocusedField('precio_cup_general')}
+                      onFocus={() => handleFieldFocus('precio_cup_general', formData.precio_cup_general)}
                       onBlur={() => {
-                        setFocusedField(null);
+                        handleFieldBlur('precio_cup_general');
                         handleGeneralPriceBlur();
                       }}
                       disabled={isReadOnly}
@@ -1215,9 +1235,9 @@ export default function ServicioFormPage() {
                       placeholder="Precio USD"
                       value={getFormattedValue(formData.precio_usd_general, 'precio_usd_general')}
                       onChange={(e) => handlePrecioUsdChange(handleNumericInput(e.target.value))}
-                      onFocus={() => setFocusedField('precio_usd_general')}
+                      onFocus={() => handleFieldFocus('precio_usd_general', formData.precio_usd_general)}
                       onBlur={() => {
-                        setFocusedField(null);
+                        handleFieldBlur('precio_usd_general');
                         handleGeneralPriceBlur();
                       }}
                       disabled={isReadOnly}

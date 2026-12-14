@@ -1017,9 +1017,9 @@ export default function ProductosPage() {
         
         const cellHeight = contentHeight + 10;
         
-        // Calculate position
+        // Calculate position (from top of page)
         const x = pageMargin + colIndex * (cellWidth + cellMargin);
-        const y = pageHeight - pageMargin - (rowIndex + 1) * cellHeight;
+        const y = pageMargin + rowIndex * cellHeight;
         
         // Draw rectangle
         currentPage.rect(x, y, cellWidth, cellHeight);
@@ -1171,9 +1171,9 @@ export default function ProductosPage() {
         
         const cellHeight = contentHeight + 10;
         
-        // Calculate position
+        // Calculate position (from top of page)
         const x = pageMargin + colIndex * (cellWidth + cellMargin);
-        const y = pageHeight - pageMargin - (rowIndex + 1) * cellHeight;
+        const y = pageMargin + rowIndex * cellHeight;
         
         // Draw rectangle
         currentPage.rect(x, y, cellWidth, cellHeight);

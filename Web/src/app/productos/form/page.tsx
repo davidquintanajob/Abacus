@@ -90,6 +90,7 @@ export default function ProductoFormPage() {
   const [showAlertInfoModal, setShowAlertInfoModal] = useState(false);
   const [justReturnedFromScanner, setJustReturnedFromScanner] = useState(false);
   const [imagenModificada, setImagenModificada] = useState(false);
+  const [imageLoadError, setImageLoadError] = useState(false);
   const scannedCodesRef = useRef<Array<{ codigo_barras_ean: string; nota: string | null }> | null>(null);
   const hasProcessedScannedCodesRef = useRef(false);
   const barcodeVideoRef = useRef<HTMLVideoElement>(null);
@@ -154,6 +155,7 @@ export default function ProductoFormPage() {
   
   // Estados para formateo de precios/costos
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
   
   // Estados para categoría
   const [showCategoriaDropdown, setShowCategoriaDropdown] = useState(false);
@@ -175,9 +177,8 @@ export default function ProductoFormPage() {
 
   const getFormattedValue = (value: number | null | string, fieldName: string): string => {
     if (focusedField === fieldName) {
-      // When focused, show raw value without formatting
-      if (value === null || value === undefined || value === '') return '';
-      return String(value);
+      // When focused, show the input value (what user is typing)
+      return inputValues[fieldName] || formatTo5Decimals(value);
     }
     return formatTo2Decimals(value);
   };
@@ -294,8 +295,8 @@ export default function ProductoFormPage() {
     const gananciaCup = precioCup - costoCup;
     const gananciaUsd = precioUsd - costoUsd;
 
-    const porcentajeGananciaCup = costoCup > 0 ? (gananciaCup / costoCup) * 100 : 0;
-    const porcentajeGananciaUsd = costoUsd > 0 ? (gananciaUsd / costoUsd) * 100 : 0;
+    const porcentajeGananciaCup = precioCup > 0 ? (gananciaCup / precioCup) * 100 : 0;
+    const porcentajeGananciaUsd = precioUsd > 0 ? (gananciaUsd / precioUsd) * 100 : 0;
 
     return {
       gananciaCup: !isNaN(gananciaCup) ? gananciaCup : 0,
@@ -717,6 +718,9 @@ export default function ProductoFormPage() {
       
       const imagenValue = producto.producto?.imagen || producto.imagen || null;
       
+      // Reset image load error when image changes
+      setImageLoadError(false);
+      
       // Use scanned codes if available, otherwise use API codes
       let codigoListToUse;
       if (scannedCodes) {
@@ -1083,32 +1087,55 @@ export default function ProductoFormPage() {
     });
   };
 
-  const handleGeneralPriceChange = (field: string, value: number | null) => {
+  const handleGeneralPriceChange = (field: string, value: number | null, stringValue?: string) => {
+    if (stringValue !== undefined) {
+      setInputValues(prev => ({ ...prev, [field]: stringValue }));
+    }
     setFormData(prev => {
       const updated = { ...prev, [field]: value };
       
       // Automatic currency conversion
       if (exchangeRate !== null && exchangeRate > 0) {
         if (field === 'precio_cup_general' && value !== null) {
-          const usdValue = value / exchangeRate;
-          updated.precio_usd_general = parseFloat(usdValue.toFixed(5));
+          const usdValue = parseFloat((value / exchangeRate).toFixed(5));
+          updated.precio_usd_general = usdValue;
+          setInputValues(prev => ({ ...prev, precio_usd_general: formatTo5Decimals(usdValue) }));
         }
         if (field === 'precio_usd_general' && value !== null) {
-          const cupValue = value * exchangeRate;
-          updated.precio_cup_general = parseFloat(cupValue.toFixed(5));
+          const cupValue = parseFloat((value * exchangeRate).toFixed(5));
+          updated.precio_cup_general = cupValue;
+          setInputValues(prev => ({ ...prev, precio_cup_general: formatTo5Decimals(cupValue) }));
         }
         if (field === 'costo_cup_general' && value !== null) {
-          const usdValue = value / exchangeRate;
-          updated.costo_usd_general = parseFloat(usdValue.toFixed(5));
+          const usdValue = parseFloat((value / exchangeRate).toFixed(5));
+          updated.costo_usd_general = usdValue;
+          setInputValues(prev => ({ ...prev, costo_usd_general: formatTo5Decimals(usdValue) }));
         }
         if (field === 'costo_usd_general' && value !== null) {
-          const cupValue = value * exchangeRate;
-          updated.costo_cup_general = parseFloat(cupValue.toFixed(5));
+          const cupValue = parseFloat((value * exchangeRate).toFixed(5));
+          updated.costo_cup_general = cupValue;
+          setInputValues(prev => ({ ...prev, costo_cup_general: formatTo5Decimals(cupValue) }));
         }
       }
       
       return updated;
     });
+  };
+
+  const handleFieldFocus = (fieldName: string, currentValue: number | null) => {
+    setFocusedField(fieldName);
+    setInputValues(prev => {
+      // Only set the formatted value if there's no existing input value
+      if (!prev[fieldName]) {
+        return { ...prev, [fieldName]: formatTo5Decimals(currentValue) };
+      }
+      return prev;
+    });
+  };
+
+  const handleFieldBlur = (fieldName: string) => {
+    setFocusedField(null);
+    setInputValues(prev => ({ ...prev, [fieldName]: '' }));
   };
 
   const handleGeneralPriceBlur = () => {
@@ -1561,12 +1588,22 @@ export default function ProductoFormPage() {
                       const isFullUrl = formData.imagen.startsWith('http://') || formData.imagen.startsWith('https://');
                       const fullImageUrl = isBase64 || isFullUrl ? formData.imagen : `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000'}${formData.imagen}`;
                       
+                      if (imageLoadError) {
+                        // Show fallback icon when image fails to load
+                        return (
+                          <div className="w-24 h-24 rounded-lg flex flex-col items-center justify-center text-center" style={{ backgroundColor: colors.background, border: '2px dashed', borderColor: colors.outlineVariant }}>
+                            <span className="text-xs px-1" style={{ color: colors.outline, lineHeight: '1.2' }}>Imagen no disponible</span>
+                          </div>
+                        );
+                      }
+                      
                       return (
                         <div className="relative">
                           <img
                             src={fullImageUrl}
                             alt="Producto"
                             className="w-24 h-24 object-cover rounded-lg"
+                            onError={() => setImageLoadError(true)}
                           />
                           {!isReadOnly && (
                             <button
@@ -1574,6 +1611,7 @@ export default function ProductoFormPage() {
                               onClick={() => {
                                 setFormData(prev => ({ ...prev, imagen: null }));
                                 setImagenModificada(true);
+                                setImageLoadError(false);
                               }}
                             >
                               <Trash2 size={14} />
@@ -1786,10 +1824,10 @@ export default function ProductoFormPage() {
                         value={getFormattedValue(formData.costo_cup_general, 'costo_cup_general')}
                         onChange={(e) => {
                           const validatedValue = handleNumericInput(e.target.value);
-                          handleGeneralPriceChange('costo_cup_general', parseFloat(validatedValue) || null);
+                          handleGeneralPriceChange('costo_cup_general', parseFloat(validatedValue) || null, validatedValue);
                         }}
-                        onFocus={() => setFocusedField('costo_cup_general')}
-                        onBlur={() => setFocusedField(null)}
+                        onFocus={() => handleFieldFocus('costo_cup_general', formData.costo_cup_general)}
+                        onBlur={() => handleFieldBlur('costo_cup_general')}
                         disabled={isReadOnly}
                       />
                     </div>
@@ -1814,10 +1852,10 @@ export default function ProductoFormPage() {
                         value={getFormattedValue(formData.costo_usd_general, 'costo_usd_general')}
                         onChange={(e) => {
                           const validatedValue = handleNumericInput(e.target.value);
-                          handleGeneralPriceChange('costo_usd_general', parseFloat(validatedValue) || null);
+                          handleGeneralPriceChange('costo_usd_general', parseFloat(validatedValue) || null, validatedValue);
                         }}
-                        onFocus={() => setFocusedField('costo_usd_general')}
-                        onBlur={() => setFocusedField(null)}
+                        onFocus={() => handleFieldFocus('costo_usd_general', formData.costo_usd_general)}
+                        onBlur={() => handleFieldBlur('costo_usd_general')}
                         disabled={isReadOnly}
                       />
                     </div>
@@ -2027,11 +2065,11 @@ export default function ProductoFormPage() {
                       value={getFormattedValue(formData.precio_cup_general, 'precio_cup_general')}
                       onChange={(e) => {
                         const validatedValue = handleNumericInput(e.target.value);
-                        handleGeneralPriceChange('precio_cup_general', validatedValue === '' ? null : parseFloat(validatedValue));
+                        handleGeneralPriceChange('precio_cup_general', validatedValue === '' ? null : parseFloat(validatedValue), validatedValue);
                       }}
-                      onFocus={() => setFocusedField('precio_cup_general')}
+                      onFocus={() => handleFieldFocus('precio_cup_general', formData.precio_cup_general)}
                       onBlur={() => {
-                        setFocusedField(null);
+                        handleFieldBlur('precio_cup_general');
                         handleGeneralPriceBlur();
                       }}
                       disabled={isReadOnly}
@@ -2054,11 +2092,11 @@ export default function ProductoFormPage() {
                       value={getFormattedValue(formData.precio_usd_general, 'precio_usd_general')}
                       onChange={(e) => {
                         const validatedValue = handleNumericInput(e.target.value);
-                        handleGeneralPriceChange('precio_usd_general', validatedValue === '' ? null : parseFloat(validatedValue));
+                        handleGeneralPriceChange('precio_usd_general', validatedValue === '' ? null : parseFloat(validatedValue), validatedValue);
                       }}
-                      onFocus={() => setFocusedField('precio_usd_general')}
+                      onFocus={() => handleFieldFocus('precio_usd_general', formData.precio_usd_general)}
                       onBlur={() => {
-                        setFocusedField(null);
+                        handleFieldBlur('precio_usd_general');
                         handleGeneralPriceBlur();
                       }}
                       disabled={isReadOnly}
