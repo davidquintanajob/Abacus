@@ -11,7 +11,8 @@ import { Toast } from '../../../../components/common/Toast';
 import { useResponsive } from '../../../../hooks/useResponsive';
 import { getTiendas } from '../../../../services/tiendaService';
 import { getProductos, getProductoById } from '../../../../services/productoService';
-import { createEntrada, updateEntrada, getEntradaById } from '../../../../services/entradaService';
+import { getServicios } from '../../../../services/servicioService';
+import { createEntrada, updateEntrada, getEntradaById, createEntradaConFabricacion, updateEntradaConFabricacion } from '../../../../services/entradaService';
 import { 
   ArrowLeft,
   Plus,
@@ -75,8 +76,28 @@ export default function EntradaFormPage() {
   const [hasManuallyModifiedCostos, setHasManuallyModifiedCostos] = useState(false);
   const [config, setConfig] = useState({ applyWeightedAverageCost: false });
   
+  // Estados para modo fabricación
+  const [isFabricacionMode, setIsFabricacionMode] = useState(false);
+  const [fabricaciones, setFabricaciones] = useState<any[]>([]);
+  const [fabricacionProductoSearchResults, setFabricacionProductoSearchResults] = useState<Record<number, any[]>>({});
+  const [fabricacionShowProductoDropdown, setFabricacionShowProductoDropdown] = useState<Record<number, boolean>>({});
+  const [fabricacionIsSearchingProductos, setFabricacionIsSearchingProductos] = useState<Record<number, boolean>>({});
+  const [fabricacionJustSelectedProducto, setFabricacionJustSelectedProducto] = useState<Record<number, boolean>>({});
+  const [showFabricacionCostModal, setShowFabricacionCostModal] = useState(false);
+  const [fabricacionCostOption, setFabricacionCostOption] = useState<string | null>(null);
+  const [fabricacionManualCostCup, setFabricacionManualCostCup] = useState('');
+  const [fabricacionManualCostUsd, setFabricacionManualCostUsd] = useState('');
+  const [modifyProductPrice, setModifyProductPrice] = useState(false);
+  
+  // Gun scanner states
+  const gunScannerInputRef = useRef<HTMLInputElement>(null);
+  const [gunScannerInput, setGunScannerInput] = useState('');
+  const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
+  const [lastScannedTimestamp, setLastScannedTimestamp] = useState<number | null>(null);
+  
   // Estados para formateo de precios/costos
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
   
   // Funciones de formateo
   const formatTo2Decimals = (value: number | null | string): string => {
@@ -88,12 +109,29 @@ export default function EntradaFormPage() {
     if (value === null || value === '' || value === undefined) return '';
     return parseFloat(String(value)).toFixed(5);
   };
-  
+
   const getFormattedValue = (value: number | null | string, fieldName: string): string => {
     if (focusedField === fieldName) {
-      return formatTo5Decimals(value);
+      return inputValues[fieldName] || formatTo5Decimals(value);
     }
     return formatTo2Decimals(value);
+  };
+
+  // Handler para validar input numérico (solo permite números y punto decimal)
+  const handleNumericInput = (value: string): string => {
+    const numericValue = value.replace(/[^0-9.]/g, '');
+    const parts = numericValue.split('.');
+    return parts.length > 2 ? parts[0] + '.' + parts.slice(1).join('') : numericValue;
+  };
+
+  const handleFieldFocus = (fieldName: string, currentValue: string | null) => {
+    setFocusedField(fieldName);
+    setInputValues(prev => ({ ...prev, [fieldName]: currentValue || '' }));
+  };
+
+  const handleFieldBlur = (fieldName: string) => {
+    setFocusedField(null);
+    setInputValues(prev => ({ ...prev, [fieldName]: '' }));
   };
   
   const [formData, setFormData] = useState<{
@@ -184,6 +222,23 @@ export default function EntradaFormPage() {
       Object.values(timeouts).forEach(timeout => clearTimeout(timeout));
     };
   }, [multipleEntradas, multipleJustSelectedProducto]);
+
+  // Auto-add new empty entrada when last entrada is filled in multiple mode
+  useEffect(() => {
+    if (!isMultipleMode || multipleEntradas.length === 0) return;
+
+    const lastEntrada = multipleEntradas[multipleEntradas.length - 1];
+    
+    // If last entrada has a product, add a new empty one
+    if (lastEntrada.producto && lastEntrada.producto.nombre) {
+      // Check if there's already an empty entrada at the end
+      const hasEmptyEntrada = multipleEntradas.some(e => !e.producto);
+      
+      if (!hasEmptyEntrada) {
+        addNewEntrada();
+      }
+    }
+  }, [multipleEntradas, isMultipleMode]);
 
   const fetchConfig = async () => {
     try {
@@ -421,7 +476,48 @@ export default function EntradaFormPage() {
   };
 
   const handleSave = async () => {
-    // Validaciones
+    // Validaciones para modo fabricación
+    if (isFabricacionMode) {
+      if (!formData.producto) {
+        showToast({ type: 'warning', message: 'Debe seleccionar el producto final' });
+        return;
+      }
+      if (!formData.tienda) {
+        showToast({ type: 'warning', message: 'Debe seleccionar una tienda' });
+        return;
+      }
+      if (!formData.cantidad_entrada || parseFloat(formData.cantidad_entrada) <= 0) {
+        showToast({ type: 'warning', message: 'La cantidad producida debe ser mayor que 0' });
+        return;
+      }
+      
+      // Validar fecha de vencimiento si el producto es vencible
+      if (formData.producto?.producto?.isVencible && !formData.fecha_vencimiento) {
+        showToast({ type: 'warning', message: 'El producto requiere fecha de vencimiento' });
+        return;
+      }
+
+      // Validar que haya al menos un insumo
+      const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+      if (validFabricaciones.length === 0) {
+        showToast({ type: 'warning', message: 'Debe agregar al menos un insumo' });
+        return;
+      }
+
+      // Validar cada insumo
+      for (const fabricacion of validFabricaciones) {
+        if (!fabricacion.cantidad_insumo || parseFloat(fabricacion.cantidad_insumo) <= 0) {
+          showToast({ type: 'warning', message: 'Todos los insumos deben tener cantidad mayor que 0' });
+          return;
+        }
+      }
+
+      // Mostrar modal de costos de fabricación
+      setShowFabricacionCostModal(true);
+      return;
+    }
+
+    // Validaciones para modo simple/múltiple
     if (!formData.producto) {
       showToast({ type: 'warning', message: 'Debe seleccionar un producto' });
       return;
@@ -472,6 +568,99 @@ export default function EntradaFormPage() {
     }
   };
 
+  const executeSaveFabricacion = async () => {
+    setIsSaving(true);
+    try {
+      const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+      
+      // Calcular costo total de insumos
+      let costoTotalInsumosCup = 0;
+      let costoTotalInsumosUsd = 0;
+      
+      validFabricaciones.forEach((f: any) => {
+        costoTotalInsumosCup += (parseFloat(f.cantidad_insumo) || 0) * (parseFloat(f.costo_insumo_cup) || 0);
+        costoTotalInsumosUsd += (parseFloat(f.cantidad_insumo) || 0) * (parseFloat(f.costo_insumo_usd) || 0);
+      });
+
+      const cantidadProducida = parseFloat(formData.cantidad_entrada) || 1;
+      
+      // Calcular costo por unidad según la opción seleccionada
+      let costoPorUnidadCup = 0;
+      let costoPorUnidadUsd = 0;
+
+      if (modifyProductPrice) {
+        if (fabricacionCostOption === 'formula') {
+          // Fórmula de costo promedio ponderado
+          const productoTiendaCosto = formData.producto?.tiendas_servicio?.find(
+            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+          );
+          const cantidadActual = parseFloat(productoTiendaCosto?.cantidad) || 0;
+          const costoActualCup = parseFloat(productoTiendaCosto?.costo_cup) || 0;
+          const costoActualUsd = parseFloat(productoTiendaCosto?.costo_usd) || 0;
+
+          const cantidadTotal = cantidadActual + cantidadProducida;
+          const costoTotalCup = (costoActualCup * cantidadActual) + costoTotalInsumosCup;
+          const costoTotalUsd = (costoActualUsd * cantidadActual) + costoTotalInsumosUsd;
+
+          costoPorUnidadCup = cantidadTotal > 0 ? costoTotalCup / cantidadTotal : costoTotalInsumosCup / cantidadProducida;
+          costoPorUnidadUsd = cantidadTotal > 0 ? costoTotalUsd / cantidadTotal : costoTotalInsumosUsd / cantidadProducida;
+        } else if (fabricacionCostOption === 'actual') {
+          // Usar costo actual del producto
+          const productoTiendaCosto = formData.producto?.tiendas_servicio?.find(
+            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+          );
+          costoPorUnidadCup = parseFloat(productoTiendaCosto?.costo_cup) || 0;
+          costoPorUnidadUsd = parseFloat(productoTiendaCosto?.costo_usd) || 0;
+        } else if (fabricacionCostOption === 'manual') {
+          // Usar costo manual
+          costoPorUnidadCup = parseFloat(fabricacionManualCostCup) || 0;
+          costoPorUnidadUsd = parseFloat(fabricacionManualCostUsd) || 0;
+        }
+      } else {
+        // No modificar precio, usar sumatoria de insumos
+        costoPorUnidadCup = cantidadProducida > 0 ? costoTotalInsumosCup / cantidadProducida : 0;
+        costoPorUnidadUsd = cantidadProducida > 0 ? costoTotalInsumosUsd / cantidadProducida : 0;
+      }
+
+      // Preparar datos de entrada
+      const entradaData = {
+        id_servicio_tienda: formData.id_servicio_tienda,
+        cantidad_entrada: cantidadProducida,
+        costo_usd: costoPorUnidadUsd,
+        costo_cup: costoPorUnidadCup,
+        precio_usd: 0, // Se calcula desde la relación producto-tienda
+        precio_cup: 0,
+        fecha_vencimiento: formData.fecha_vencimiento || null,
+        nombre_proveedor: null, // No se usa en fabricación
+        fecha: formData.fecha,
+        id_usuario: user?.id_usuario,
+      };
+
+      // Preparar datos de fabricaciones
+      const fabricacionesData = validFabricaciones.map((f: any) => {
+        const insumoTienda = f.producto.tiendas_servicio?.find(
+          (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+        );
+        return {
+          id_servicio_tienda_insumo: insumoTienda?.id_servicio_tienda || null,
+          cantidad_insumo: parseFloat(f.cantidad_insumo),
+          costo_insumo_cup: parseFloat(f.costo_insumo_cup) || 0,
+          costo_insumo_usd: parseFloat(f.costo_insumo_usd) || 0,
+        };
+      });
+
+      // Guardar entrada con fabricaciones
+      await createEntradaConFabricacion(entradaData, fabricacionesData);
+      showToast({ type: 'success', message: 'Entrada de fabricación creada correctamente' });
+      router.back();
+    } catch (error) {
+      console.error('Error saving fabricacion:', error);
+      showToast({ type: 'error', message: 'Error al guardar la entrada de fabricación' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleDateChange = (date) => {
     if (date) {
       const year = date.getFullYear();
@@ -514,10 +703,161 @@ export default function EntradaFormPage() {
     setMultipleEntradas(prev => prev.filter(e => e.id !== id));
   };
 
-  const updateMultipleEntrada = (id, field, value) => {
+  const updateMultipleEntrada = (id: number, field: string, value: any) => {
     setMultipleEntradas(prev => prev.map(e => 
       e.id === id ? { ...e, [field]: value } : e
     ));
+  };
+
+  // Funciones para modo fabricación
+  const addNewFabricacion = () => {
+    const newId = Date.now();
+    setFabricaciones(prev => [
+      ...prev,
+      {
+        id: newId,
+        producto: null,
+        cantidad_insumo: '',
+        costo_insumo_cup: '',
+        costo_insumo_usd: '',
+        productoSearchText: '',
+        stock_actual: 0,
+      }
+    ]);
+  };
+
+  const removeFabricacion = (id: number) => {
+    setFabricaciones(prev => prev.filter(f => f.id !== id));
+  };
+
+  const updateFabricacion = (id: number, field: string, value: any) => {
+    setFabricaciones(prev => prev.map(f => 
+      f.id === id ? { ...f, [field]: value } : f
+    ));
+  };
+
+  const handleFabricacionProductoSearch = async (id: number, searchTerm: string) => {
+    try {
+      if (!searchTerm || searchTerm.length < 2) {
+        setFabricacionProductoSearchResults(prev => ({ ...prev, [id]: [] }));
+        return;
+      }
+      setFabricacionIsSearchingProductos(prev => ({ ...prev, [id]: true }));
+      const data = await getProductos({ nombre: searchTerm }, 1, 50);
+      setFabricacionProductoSearchResults(prev => ({ ...prev, [id]: data.data || [] }));
+    } catch (error) {
+      console.error('Error searching productos:', error);
+      setFabricacionProductoSearchResults(prev => ({ ...prev, [id]: [] }));
+    } finally {
+      setFabricacionIsSearchingProductos(prev => ({ ...prev, [id]: false }));
+    }
+  };
+
+  const handleProductoSelectFabricacion = async (id: number, producto: any) => {
+    let costoCup = '';
+    let costoUsd = '';
+    let stockActual = 0;
+
+    if (formData.tienda) {
+      const tiendaServicio = producto.tiendas_servicio?.find(
+        (ts: any) => ts.id_tienda === formData.tienda.id_tienda
+      );
+      costoCup = tiendaServicio?.costo_cup?.toString() || '';
+      costoUsd = tiendaServicio?.costo_usd?.toString() || '';
+      stockActual = parseFloat(tiendaServicio?.cantidad || 0);
+    } else {
+      const firstTiendaServicio = producto.tiendas_servicio?.[0];
+      costoCup = firstTiendaServicio?.costo_cup?.toString() || '';
+      costoUsd = firstTiendaServicio?.costo_usd?.toString() || '';
+      stockActual = parseFloat(firstTiendaServicio?.cantidad || 0);
+    }
+
+    updateFabricacion(id, 'producto', producto);
+    updateFabricacion(id, 'costo_insumo_cup', costoCup);
+    updateFabricacion(id, 'costo_insumo_usd', costoUsd);
+    updateFabricacion(id, 'productoSearchText', producto.nombre);
+    updateFabricacion(id, 'stock_actual', stockActual);
+
+    setFabricacionShowProductoDropdown(prev => ({ ...prev, [id]: false }));
+    setFabricacionProductoSearchResults(prev => ({ ...prev, [id]: [] }));
+    setFabricacionJustSelectedProducto(prev => ({ ...prev, [id]: true }));
+  };
+
+  const getFabricacionFinancialInfo = () => {
+    if (fabricaciones.length === 0) return null;
+
+    const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+    if (validFabricaciones.length === 0) return null;
+
+    let costoTotalCup = 0;
+    let costoTotalUsd = 0;
+
+    validFabricaciones.forEach((f: any) => {
+      const cantidad = parseFloat(f.cantidad_insumo) || 0;
+      const costoCup = parseFloat(f.costo_insumo_cup) || 0;
+      const costoUsd = parseFloat(f.costo_insumo_usd) || 0;
+      costoTotalCup += cantidad * costoCup;
+      costoTotalUsd += cantidad * costoUsd;
+    });
+
+    const cantidadProducida = parseFloat(formData.cantidad_entrada) || 1;
+    const costoPorUnidadCup = cantidadProducida > 0 ? costoTotalCup / cantidadProducida : 0;
+    const costoPorUnidadUsd = cantidadProducida > 0 ? costoTotalUsd / cantidadProducida : 0;
+
+    // Get selling price of the final product
+    let precioVentaCup = 0;
+    let precioVentaUsd = 0;
+
+    if (formData.producto && formData.tienda) {
+      const servicioTienda = formData.producto.tiendas_servicio?.find(
+        (ts: any) => ts.id_tienda === formData.tienda.id_tienda
+      );
+      precioVentaCup = parseFloat(servicioTienda?.precio_cup) || 0;
+      precioVentaUsd = parseFloat(servicioTienda?.precio_usd) || 0;
+    }
+
+    const precioVentaTotalCup = precioVentaCup * cantidadProducida;
+    const precioVentaTotalUsd = precioVentaUsd * cantidadProducida;
+
+    const gananciaCup = precioVentaTotalCup - costoTotalCup;
+    const gananciaUsd = precioVentaTotalUsd - costoTotalUsd;
+
+    console.log('[Fabricación Financial Info Debug]', {
+      cantidadProducida,
+      costoTotalCup,
+      costoTotalUsd,
+      precioVentaCup,
+      precioVentaUsd,
+      precioVentaTotalCup,
+      precioVentaTotalUsd,
+      gananciaCup,
+      gananciaUsd,
+      formDataProducto: formData.producto?.nombre,
+      formDataTienda: formData.tienda?.nombre,
+      servicioTiendaPrecioCup: formData.producto?.tiendas_servicio?.find((ts: any) => ts.id_tienda === formData.tienda?.id_tienda)?.precio_cup,
+      servicioTiendaPrecioUsd: formData.producto?.tiendas_servicio?.find((ts: any) => ts.id_tienda === formData.tienda?.id_tienda)?.precio_usd,
+    });
+
+    // Calcular porcentaje basado en CUP (si hay precio de venta) o USD (si no hay CUP)
+    let porcentajeGanancia = 0;
+    if (precioVentaTotalCup > 0) {
+      porcentajeGanancia = (gananciaCup / precioVentaTotalCup) * 100;
+    } else if (precioVentaTotalUsd > 0) {
+      porcentajeGanancia = (gananciaUsd / precioVentaTotalUsd) * 100;
+    }
+
+    console.log('[Fabricación Porcentaje]', { porcentajeGanancia });
+
+    return {
+      costoTotalCup: !isNaN(costoTotalCup) ? costoTotalCup : 0,
+      costoTotalUsd: !isNaN(costoTotalUsd) ? costoTotalUsd : 0,
+      precioCup: !isNaN(precioVentaCup) ? precioVentaCup : 0,
+      precioUsd: !isNaN(precioVentaUsd) ? precioVentaUsd : 0,
+      gananciaCup: !isNaN(gananciaCup) ? gananciaCup : 0,
+      gananciaUsd: !isNaN(gananciaUsd) ? gananciaUsd : 0,
+      porcentajeGananciaCup: !isNaN(porcentajeGanancia) ? porcentajeGanancia : 0,
+      porcentajeGananciaUsd: !isNaN(porcentajeGanancia) ? porcentajeGanancia : 0
+    };
   };
 
   useEffect(() => {
@@ -541,6 +881,154 @@ export default function EntradaFormPage() {
     return () => clearTimeout(timeoutId);
   }, [productoSearchText, formData.producto, justSelectedProducto]);
 
+  // Handle gun scanner input
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && gunScannerInput.trim()) {
+        e.preventDefault();
+        handleGunScannerCode(gunScannerInput.trim());
+        setGunScannerInput('');
+      }
+    };
+
+    const focusInterval = setInterval(() => {
+      // Solo enfocar el input oculto si no estamos en un input visible
+      const activeElement = document.activeElement;
+      const isInputFocused = activeElement && (
+        activeElement.tagName === 'INPUT' ||
+        activeElement.tagName === 'TEXTAREA' ||
+        activeElement.getAttribute('contenteditable') === 'true'
+      );
+      
+      if (gunScannerInputRef.current && !isInputFocused && document.activeElement !== gunScannerInputRef.current && !isReadOnly) {
+        gunScannerInputRef.current.focus();
+      }
+    }, 100);
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      clearInterval(focusInterval);
+    };
+  }, [gunScannerInput, formData.tienda, isMultipleMode, isFabricacionMode, isReadOnly]);
+
+  const handleGunScannerCode = async (code: string) => {
+    if (!formData.tienda) {
+      showToast({ type: 'warning', message: 'Selecciona una tienda primero' });
+      return;
+    }
+
+    // Debounce: prevent same code from being scanned within 2 seconds
+    const now = Date.now();
+    if (lastScannedCode === code && lastScannedTimestamp && now - lastScannedTimestamp < 2000) {
+      return;
+    }
+
+    setLastScannedCode(code);
+    setLastScannedTimestamp(now);
+
+    try {
+      const filters: any = { codigo: code, fetchProducto: true };
+      filters.id_tienda = formData.tienda.id_tienda;
+
+      const products = await getServicios(filters, 1, 10);
+      
+      if (products.data && products.data.length > 0) {
+        const servicio = products.data[0];
+        
+        if (isFabricacionMode) {
+          // En modo fabricación, el código escaneado es el producto final
+          handleProductoSelect(servicio);
+          showToast({ type: 'success', message: `Producto final cargado: ${servicio.nombre}` });
+        } else if (isMultipleMode) {
+          // En modo múltiple, buscar una entrada vacía primero
+          const emptyEntrada = multipleEntradas.find(e => !e.producto);
+          
+          if (emptyEntrada) {
+            // Rellenar la entrada vacía existente
+            const tiendaServicio = servicio.tiendas_servicio?.find(
+              (ts: any) => ts.id_tienda === formData.tienda.id_tienda
+            );
+            
+            setMultipleEntradas(prev => prev.map(e => 
+              e.id === emptyEntrada.id 
+                ? {
+                    ...e,
+                    producto: servicio,
+                    productoSearchText: servicio.nombre,
+                    cantidad_entrada: '1',
+                    costo_cup: tiendaServicio?.costo_cup?.toString() || servicio.costo_cup?.toString() || '',
+                    costo_usd: tiendaServicio?.costo_usd?.toString() || servicio.costo_usd?.toString() || '',
+                    stock_actual: servicio.cantidad || 0,
+                  }
+                : e
+            ));
+            setMultipleJustSelectedProducto(prev => ({ ...prev, [emptyEntrada.id]: true }));
+            showToast({ type: 'success', message: `Producto agregado: ${servicio.nombre}` });
+          } else {
+            // Crear nueva entrada si no hay vacía
+            const newId = Date.now();
+            const tiendaServicio = servicio.tiendas_servicio?.find(
+              (ts: any) => ts.id_tienda === formData.tienda.id_tienda
+            );
+            
+            const newEntrada = {
+              id: newId,
+              producto: servicio,
+              productoSearchText: servicio.nombre,
+              cantidad_entrada: '1',
+              costo_cup: tiendaServicio?.costo_cup?.toString() || servicio.costo_cup?.toString() || '',
+              costo_usd: tiendaServicio?.costo_usd?.toString() || servicio.costo_usd?.toString() || '',
+              fecha_vencimiento: '',
+              stock_actual: servicio.cantidad || 0,
+            };
+            setMultipleEntradas(prev => [...prev, newEntrada]);
+            setMultipleJustSelectedProducto(prev => ({ ...prev, [newId]: true }));
+            showToast({ type: 'success', message: `Producto agregado: ${servicio.nombre}` });
+          }
+        } else {
+          // En modo simple, cargar el producto
+          handleProductoSelect(servicio);
+          showToast({ type: 'success', message: `Producto cargado: ${servicio.nombre}` });
+        }
+      } else {
+        showToast({ type: 'error', message: 'Producto no encontrado con este código' });
+      }
+    } catch (error) {
+      console.error('Error searching product by code:', error);
+      showToast({ type: 'error', message: 'Error al buscar producto' });
+    }
+  };
+
+  // useEffect para búsqueda de productos insumo con debounce
+  useEffect(() => {
+    const timeoutIds: Record<number, NodeJS.Timeout> = {};
+    
+    fabricaciones.forEach((fabricacion) => {
+      timeoutIds[fabricacion.id] = setTimeout(() => {
+        if (fabricacionJustSelectedProducto[fabricacion.id]) {
+          return;
+        }
+        
+        const isMatchingSelectedProduct = fabricacion.producto && 
+          fabricacion.productoSearchText === fabricacion.producto.nombre;
+        
+        if (fabricacion.productoSearchText && fabricacion.productoSearchText.length >= 2 && !isMatchingSelectedProduct) {
+          handleFabricacionProductoSearch(fabricacion.id, fabricacion.productoSearchText);
+          setFabricacionShowProductoDropdown(prev => ({ ...prev, [fabricacion.id]: true }));
+        } else {
+          setFabricacionProductoSearchResults(prev => ({ ...prev, [fabricacion.id]: [] }));
+          setFabricacionShowProductoDropdown(prev => ({ ...prev, [fabricacion.id]: false }));
+        }
+      }, 500);
+    });
+
+    return () => {
+      Object.values(timeoutIds).forEach(timeoutId => clearTimeout(timeoutId));
+    };
+  }, [fabricaciones, fabricacionJustSelectedProducto]);
+
   const filteredTiendas = tiendas.filter(t => 
     t.nombre.toLowerCase().includes(tiendaSearchText.toLowerCase())
   );
@@ -558,7 +1046,7 @@ export default function EntradaFormPage() {
     const costoTotalUsd = cantidad * costoUsd;
     const gananciaCup = cantidad * (precioCup - costoCup);
     const gananciaUsd = cantidad * (precioUsd - costoUsd);
-    const porcentajeGananciaCup = costoCup > 0 ? ((precioCup - costoCup) / costoCup) * 100 : 0;
+    const porcentajeGananciaCup = precioCup > 0 ? ((precioCup - costoCup) / precioCup) * 100 : 0;
     
     return {
       costoTotalCup,
@@ -741,10 +1229,15 @@ export default function EntradaFormPage() {
         onHide={hideToast}
         toastKey={toast.key}
       />
-      
-      <SidebarNavigation 
-        ref={sidebarNavRef}
-        currentRoute="entradas"
+
+      {/* Hidden input for gun scanner */}
+      <input
+        ref={gunScannerInputRef}
+        type="text"
+        value={gunScannerInput}
+        onChange={(e) => setGunScannerInput(e.target.value)}
+        style={{ position: 'absolute', opacity: 0, top: -1000, left: -1000 }}
+        tabIndex={-1}
       />
 
       <div 
@@ -776,13 +1269,15 @@ export default function EntradaFormPage() {
                 <button
                   className="flex-1 rounded-lg px-4 py-2 transition-colors font-medium"
                   style={{ 
-                    backgroundColor: !isMultipleMode ? colors.primary : 'transparent',
-                    color: !isMultipleMode ? '#fff' : colors.outline
+                    backgroundColor: !isMultipleMode && !isFabricacionMode ? colors.primary : 'transparent',
+                    color: !isMultipleMode && !isFabricacionMode ? '#fff' : colors.outline
                   }}
                   onClick={() => {
-                    if (isMultipleMode) {
+                    if (isMultipleMode || isFabricacionMode) {
                       setIsMultipleMode(false);
+                      setIsFabricacionMode(false);
                       setMultipleEntradas([]);
+                      setFabricaciones([]);
                     }
                   }}
                 >
@@ -797,18 +1292,37 @@ export default function EntradaFormPage() {
                   onClick={() => {
                     if (!isMultipleMode) {
                       setIsMultipleMode(true);
+                      setIsFabricacionMode(false);
+                      setFabricaciones([]);
                       addNewEntrada();
                     }
                   }}
                 >
                   Múltiples
                 </button>
+                <button
+                  className="flex-1 rounded-lg px-4 py-2 transition-colors font-medium"
+                  style={{ 
+                    backgroundColor: isFabricacionMode ? colors.primary : 'transparent',
+                    color: isFabricacionMode ? '#fff' : colors.outline
+                  }}
+                  onClick={() => {
+                    if (!isFabricacionMode) {
+                      setIsFabricacionMode(true);
+                      setIsMultipleMode(false);
+                      setMultipleEntradas([]);
+                      addNewFabricacion();
+                    }
+                  }}
+                >
+                  Fabricación
+                </button>
               </div>
             </div>
           )}
 
           {/* Individual Form */}
-          {!isMultipleMode && (
+          {!isMultipleMode && !isFabricacionMode && (
             <>
               {/* Producto Selection */}
               <div className="mb-4">
@@ -860,133 +1374,141 @@ export default function EntradaFormPage() {
               </div>
 
               {/* Tienda and Cantidad */}
-              <div className="mb-4">
-                <div className="flex flex-row gap-4">
-                  <div style={{ flex: isDesktop ? '2' : '0 0 60%' }}>
-                    <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                      Tienda *
-                    </label>
-                    <div className="relative">
-                      <button
-                        className="w-full rounded-lg px-4 py-3 border flex justify-between items-center"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          borderColor: colors.outlineVariant
-                        }}
-                        onClick={() => !isReadOnly && setShowTiendaDropdown(!showTiendaDropdown)}
-                        disabled={isReadOnly}
-                      >
-                        <span style={{ color: formData.tienda ? colors.onSurface : colors.outline }}>
-                          {formData.tienda?.nombre || 'Seleccionar...'}
-                        </span>
-                        {!isReadOnly && (
-                          showTiendaDropdown ? <ChevronUp size={20} style={{ color: colors.outline }} /> : <ChevronDown size={20} style={{ color: colors.outline }} />
-                        )}
-                      </button>
-                      
-                      {showTiendaDropdown && !isReadOnly && (
-                        <div className="absolute z-10 w-full mt-1 rounded-lg overflow-hidden max-h-60 overflow-y-auto" style={{ backgroundColor: colors.surface, border: '1px solid ' + colors.outlineVariant }}>
-                          <div className="p-2" style={{ borderBottom: '1px solid ' + colors.outlineVariant }}>
-                            <div className="flex items-center gap-2">
-                              <Search size={16} style={{ color: colors.outline }} />
-                              <input
-                                type="text"
-                                className="flex-1 bg-transparent border-none focus:outline-none"
-                                style={{ color: colors.onSurface }}
-                                placeholder="Buscar tienda..."
-                                value={tiendaSearchText}
-                                onChange={(e) => setTiendaSearchText(e.target.value)}
-                              />
-                            </div>
-                          </div>
-                          {filteredTiendas.length > 0 ? (
-                            filteredTiendas.map((tienda, index) => (
-                              <button
-                                key={tienda.id_tienda}
-                                className="w-full px-4 py-3 text-left hover:bg-black/5 transition-colors"
-                                style={{ color: colors.onSurface }}
-                                onClick={() => handleTiendaSelect(tienda)}
-                              >
-                                {tienda.nombre}
-                              </button>
-                            ))
-                          ) : (
-                            <div className="px-4 py-3" style={{ color: colors.outline }}>
-                              No se encontraron tiendas
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ flex: isDesktop ? '1' : '0 0 40%' }}>
-                    <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                      Cant. Entrante *
-                    </label>
-                    <input
-                      type="number"
-                      className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+              <div className="mb-4 grid grid-cols-12 gap-4">
+                <div className="col-span-8">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Tienda *
+                  </label>
+                  <div className="relative">
+                    <button
+                      className="w-full rounded-lg px-4 py-3 border flex justify-between items-center"
                       style={{ 
                         backgroundColor: colors.background, 
-                        color: colors.onSurface, 
                         borderColor: colors.outlineVariant
                       }}
-                      placeholder="Cantidad"
-                      value={formData.cantidad_entrada}
-                      onChange={(e) => setFormData(prev => ({ ...prev, cantidad_entrada: e.target.value.replace(/-/g, '') }))}
+                      onClick={() => !isReadOnly && setShowTiendaDropdown(!showTiendaDropdown)}
                       disabled={isReadOnly}
-                    />
+                    >
+                      <span style={{ color: formData.tienda ? colors.onSurface : colors.outline }}>
+                        {formData.tienda?.nombre || 'Seleccionar...'}
+                      </span>
+                      {!isReadOnly && (
+                        showTiendaDropdown ? <ChevronUp size={20} style={{ color: colors.outline }} /> : <ChevronDown size={20} style={{ color: colors.outline }} />
+                      )}
+                    </button>
+                    
+                    {showTiendaDropdown && !isReadOnly && (
+                      <div className="absolute z-10 w-full mt-1 rounded-lg overflow-hidden max-h-60 overflow-y-auto" style={{ backgroundColor: colors.surface, border: '1px solid ' + colors.outlineVariant }}>
+                        <div className="p-2" style={{ borderBottom: '1px solid ' + colors.outlineVariant }}>
+                          <div className="flex items-center gap-2">
+                            <Search size={16} style={{ color: colors.outline }} />
+                            <input
+                              type="text"
+                              className="flex-1 bg-transparent border-none focus:outline-none"
+                              style={{ color: colors.onSurface }}
+                              placeholder="Buscar tienda..."
+                              value={tiendaSearchText}
+                              onChange={(e) => setTiendaSearchText(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                        {filteredTiendas.length > 0 ? (
+                          filteredTiendas.map((tienda, index) => (
+                            <button
+                              key={tienda.id_tienda}
+                              className="w-full px-4 py-3 text-left hover:bg-black/5 transition-colors"
+                              style={{ color: colors.onSurface }}
+                              onClick={() => handleTiendaSelect(tienda)}
+                            >
+                              {tienda.nombre}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="px-4 py-3" style={{ color: colors.outline }}>
+                            No se encontraron tiendas
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
+                </div>
+
+                <div className="col-span-4">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Cant. Entrante *
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                    style={{ 
+                      backgroundColor: colors.background, 
+                      color: colors.onSurface, 
+                      borderColor: colors.outlineVariant
+                    }}
+                    placeholder="Cantidad"
+                    value={getFormattedValue(formData.cantidad_entrada, 'cantidad_entrada')}
+                    onChange={(e) => {
+                      const numericValue = handleNumericInput(e.target.value);
+                      setInputValues(prev => ({ ...prev, cantidad_entrada: numericValue }));
+                      setFormData(prev => ({ ...prev, cantidad_entrada: numericValue }));
+                    }}
+                    onFocus={() => handleFieldFocus('cantidad_entrada', formData.cantidad_entrada)}
+                    onBlur={() => handleFieldBlur('cantidad_entrada')}
+                    disabled={isReadOnly}
+                  />
                 </div>
               </div>
 
               {/* Costos */}
-              <div className="mb-4">
-                <div className="flex flex-row gap-4">
-                  <div style={{ flex: isDesktop ? '1' : '0 0 50%' }}>
-                    <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                      Costo CUP *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.00001"
-                      className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                      style={{ 
-                        backgroundColor: colors.background, 
-                        color: colors.onSurface, 
-                        borderColor: colors.outlineVariant
-                      }}
-                      placeholder="Costo CUP"
-                      value={getFormattedValue(formData.costo_cup, 'costo_cup')}
-                      onChange={(e) => setFormData(prev => ({ ...prev, costo_cup: e.target.value }))}
-                      onFocus={() => setFocusedField('costo_cup')}
-                      onBlur={() => setFocusedField(null)}
-                      disabled={isReadOnly}
-                    />
-                  </div>
+              <div className="mb-4 grid grid-cols-12 gap-4">
+                <div className="col-span-6">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Costo CUP *
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                    style={{ 
+                      backgroundColor: colors.background, 
+                      color: colors.onSurface, 
+                      borderColor: colors.outlineVariant
+                    }}
+                    placeholder="Costo CUP"
+                    value={getFormattedValue(formData.costo_cup, 'costo_cup')}
+                    onChange={(e) => {
+                      const numericValue = handleNumericInput(e.target.value);
+                      setInputValues(prev => ({ ...prev, costo_cup: numericValue }));
+                      setFormData(prev => ({ ...prev, costo_cup: numericValue }));
+                    }}
+                    onFocus={() => handleFieldFocus('costo_cup', formData.costo_cup)}
+                    onBlur={() => handleFieldBlur('costo_cup')}
+                    disabled={isReadOnly}
+                  />
+                </div>
 
-                  <div style={{ flex: isDesktop ? '1' : '0 0 50%' }}>
-                    <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                      Costo USD *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.00001"
-                      className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                      style={{ 
-                        backgroundColor: colors.background, 
-                        color: colors.onSurface, 
-                        borderColor: colors.outlineVariant
-                      }}
-                      placeholder="Costo USD"
-                      value={getFormattedValue(formData.costo_usd, 'costo_usd')}
-                      onChange={(e) => setFormData(prev => ({ ...prev, costo_usd: e.target.value }))}
-                      onFocus={() => setFocusedField('costo_usd')}
-                      onBlur={() => setFocusedField(null)}
-                      disabled={isReadOnly}
-                    />
-                  </div>
+                <div className="col-span-6">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Costo USD *
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                    style={{ 
+                      backgroundColor: colors.background, 
+                      color: colors.onSurface, 
+                      borderColor: colors.outlineVariant
+                    }}
+                    placeholder="Costo USD"
+                    value={getFormattedValue(formData.costo_usd, 'costo_usd')}
+                    onChange={(e) => {
+                      const numericValue = handleNumericInput(e.target.value);
+                      setInputValues(prev => ({ ...prev, costo_usd: numericValue }));
+                      setFormData(prev => ({ ...prev, costo_usd: numericValue }));
+                    }}
+                    onFocus={() => handleFieldFocus('costo_usd', formData.costo_usd)}
+                    onBlur={() => handleFieldBlur('costo_usd')}
+                    disabled={isReadOnly}
+                  />
                 </div>
               </div>
 
@@ -1000,8 +1522,7 @@ export default function EntradaFormPage() {
                       Precio CUP *
                     </label>
                     <input
-                      type="number"
-                      step="0.00001"
+                      type="text"
                       className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                       style={{ 
                         backgroundColor: colors.background, 
@@ -1010,9 +1531,13 @@ export default function EntradaFormPage() {
                       }}
                       placeholder="Precio CUP"
                       value={getFormattedValue(formData.precio_cup, 'precio_cup')}
-                      onChange={(e) => setFormData(prev => ({ ...prev, precio_cup: e.target.value }))}
-                      onFocus={() => setFocusedField('precio_cup')}
-                      onBlur={() => setFocusedField(null)}
+                      onChange={(e) => {
+                        const numericValue = handleNumericInput(e.target.value);
+                        setInputValues(prev => ({ ...prev, precio_cup: numericValue }));
+                        setFormData(prev => ({ ...prev, precio_cup: numericValue }));
+                      }}
+                      onFocus={() => handleFieldFocus('precio_cup', formData.precio_cup)}
+                      onBlur={() => handleFieldBlur('precio_cup')}
                       disabled={isReadOnly}
                     />
                   </div>
@@ -1022,8 +1547,7 @@ export default function EntradaFormPage() {
                       Precio USD *
                     </label>
                     <input
-                      type="number"
-                      step="0.00001"
+                      type="text"
                       className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                       style={{ 
                         backgroundColor: colors.background, 
@@ -1032,9 +1556,13 @@ export default function EntradaFormPage() {
                       }}
                       placeholder="Precio USD"
                       value={getFormattedValue(formData.precio_usd, 'precio_usd')}
-                      onChange={(e) => setFormData(prev => ({ ...prev, precio_usd: e.target.value }))}
-                      onFocus={() => setFocusedField('precio_usd')}
-                      onBlur={() => setFocusedField(null)}
+                      onChange={(e) => {
+                        const numericValue = handleNumericInput(e.target.value);
+                        setInputValues(prev => ({ ...prev, precio_usd: numericValue }));
+                        setFormData(prev => ({ ...prev, precio_usd: numericValue }));
+                      }}
+                      onFocus={() => handleFieldFocus('precio_usd', formData.precio_usd)}
+                      onBlur={() => handleFieldBlur('precio_usd')}
                       disabled={isReadOnly}
                     />
                   </div>
@@ -1105,8 +1633,30 @@ export default function EntradaFormPage() {
             </>
           )}
 
-          {/* Common fields for multiple mode */}
-          {isMultipleMode && (
+          {/* Proveedor - No mostrar en modo fabricación */}
+          {!isFabricacionMode && (
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                Nombre del Proveedor
+              </label>
+              <input
+                type="text"
+                className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                style={{ 
+                  backgroundColor: colors.background, 
+                  color: colors.onSurface, 
+                  borderColor: colors.outlineVariant
+                }}
+                placeholder="Proveedor (opcional)"
+                value={formData.nombre_proveedor}
+                onChange={(e) => setFormData(prev => ({ ...prev, nombre_proveedor: e.target.value }))}
+                disabled={isReadOnly}
+              />
+            </div>
+          )}
+
+          {/* Common fields for multiple/fabrication mode */}
+          {(isMultipleMode || isFabricacionMode) && (
             <>
               {/* Tienda */}
               <div className="mb-4">
@@ -1172,52 +1722,22 @@ export default function EntradaFormPage() {
                 <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
                   Fecha de Entrada
                 </label>
-                <button
-                  className="w-full rounded-lg px-4 py-3 border flex justify-between items-center"
+                <input
+                  type="date"
+                  className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                   style={{ 
                     backgroundColor: colors.background, 
-                    borderColor: colors.outlineVariant
+                    color: colors.onSurface, 
+                    borderColor: colors.outlineVariant,
+                    colorScheme: isDarkMode ? 'dark' : 'light'
                   }}
-                  onClick={() => !isReadOnly && setShowFechaEntradaPicker(true)}
+                  value={formData.fecha}
+                  onChange={(e) => setFormData(prev => ({ ...prev, fecha: e.target.value }))}
                   disabled={isReadOnly}
-                >
-                  <span style={{ color: formData.fecha ? colors.onSurface : colors.outline }}>
-                    {formData.fecha || 'Seleccionar...'}
-                  </span>
-                  <Calendar size={20} style={{ color: colors.outline }} />
-                </button>
-                {showFechaEntradaPicker && (
-                  <input
-                    type="date"
-                    className="absolute z-10 mt-1"
-                    value={formData.fecha}
-                    onChange={(e) => handleFechaEntradaChange(new Date(e.target.value))}
-                    onBlur={() => setShowFechaEntradaPicker(false)}
-                  />
-                )}
+                />
               </div>
             </>
           )}
-
-          {/* Proveedor */}
-          <div className="mb-4">
-            <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-              Nombre del Proveedor
-            </label>
-            <input
-              type="text"
-              className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-              style={{ 
-                backgroundColor: colors.background, 
-                color: colors.onSurface, 
-                borderColor: colors.outlineVariant
-              }}
-              placeholder="Proveedor (opcional)"
-              value={formData.nombre_proveedor}
-              onChange={(e) => setFormData(prev => ({ ...prev, nombre_proveedor: e.target.value }))}
-              disabled={isReadOnly}
-            />
-          </div>
 
           {/* Multiple Entradas List */}
           {isMultipleMode && multipleEntradas.map((entrada, index) => (
@@ -1291,7 +1811,7 @@ export default function EntradaFormPage() {
                   Cantidad *
                 </label>
                 <input
-                  type="number"
+                  type="text"
                   className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                   style={{ 
                     backgroundColor: colors.surface, 
@@ -1300,7 +1820,10 @@ export default function EntradaFormPage() {
                   }}
                   placeholder="Cantidad"
                   value={entrada.cantidad_entrada}
-                  onChange={(e) => updateMultipleEntrada(entrada.id, 'cantidad_entrada', e.target.value.replace(/-/g, ''))}
+                  onChange={(e) => {
+                    const numericValue = handleNumericInput(e.target.value);
+                    updateMultipleEntrada(entrada.id, 'cantidad_entrada', numericValue);
+                  }}
                   disabled={isReadOnly}
                 />
               </div>
@@ -1312,8 +1835,7 @@ export default function EntradaFormPage() {
                     Costo CUP *
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
+                    type="text"
                     className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                     style={{ 
                       backgroundColor: colors.surface, 
@@ -1322,18 +1844,19 @@ export default function EntradaFormPage() {
                     }}
                     placeholder="Costo CUP"
                     value={entrada.costo_cup}
-                    onChange={(e) => updateMultipleEntrada(entrada.id, 'costo_cup', e.target.value)}
+                    onChange={(e) => {
+                      const numericValue = handleNumericInput(e.target.value);
+                      updateMultipleEntrada(entrada.id, 'costo_cup', numericValue);
+                    }}
                     disabled={isReadOnly}
                   />
                 </div>
-
                 <div>
                   <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
                     Costo USD *
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
+                    type="text"
                     className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                     style={{ 
                       backgroundColor: colors.surface, 
@@ -1342,7 +1865,10 @@ export default function EntradaFormPage() {
                     }}
                     placeholder="Costo USD"
                     value={entrada.costo_usd}
-                    onChange={(e) => updateMultipleEntrada(entrada.id, 'costo_usd', e.target.value)}
+                    onChange={(e) => {
+                      const numericValue = handleNumericInput(e.target.value);
+                      updateMultipleEntrada(entrada.id, 'costo_usd', numericValue);
+                    }}
                     disabled={isReadOnly}
                   />
                 </div>
@@ -1534,7 +2060,7 @@ export default function EntradaFormPage() {
           )}
 
           {/* Financial Information Section - Simple Mode */}
-          {!isMultipleMode && getFinancialInfo() && (
+          {!isMultipleMode && !isFabricacionMode && getFinancialInfo() && (
             <div 
               className="rounded-2xl p-5 mb-4 border"
               style={{ 
@@ -1641,6 +2167,348 @@ export default function EntradaFormPage() {
             </div>
           )}
 
+          {/* Fabricación Form */}
+          {isFabricacionMode && (
+            <>
+              {/* Producto Final y Cantidad Producida */}
+              <div className="mb-4 grid grid-cols-12 gap-4">
+                <div className="col-span-8">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Producto Final *
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                      style={{ 
+                        backgroundColor: colors.background, 
+                        color: colors.onSurface, 
+                        borderColor: colors.outlineVariant
+                      }}
+                      placeholder="Buscar producto final..."
+                      value={productoSearchText}
+                      onChange={(e) => {
+                        setProductoSearchText(e.target.value);
+                        setJustSelectedProducto(false);
+                      }}
+                      disabled={isReadOnly}
+                    />
+                    {showProductoDropdown && !isReadOnly && (
+                      <div className="absolute z-10 w-full mt-1 rounded-lg overflow-hidden max-h-60 overflow-y-auto" style={{ backgroundColor: colors.surface, border: '1px solid ' + colors.outlineVariant }}>
+                        {isSearchingProductos ? (
+                          <div className="flex items-center justify-center py-4">
+                            <div className="w-5 h-5 border-2 border-t-2 rounded-full animate-spin" style={{ borderColor: colors.primary, borderTopColor: 'transparent' }} />
+                          </div>
+                        ) : productoSearchResults.length > 0 ? (
+                          productoSearchResults.map((producto, index) => (
+                            <button
+                              key={producto.id_servicio}
+                              className="w-full px-4 py-3 text-left hover:bg-black/5 transition-colors"
+                              style={{ color: colors.onSurface }}
+                              onClick={() => handleProductoSelect(producto)}
+                            >
+                              {producto.nombre}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="px-4 py-3" style={{ color: colors.outline }}>
+                            No se encontraron productos
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="col-span-4">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Cant.Prod *
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                    style={{ 
+                      backgroundColor: colors.background, 
+                      color: colors.onSurface, 
+                      borderColor: colors.outlineVariant
+                    }}
+                    placeholder="Cantidad"
+                    value={getFormattedValue(formData.cantidad_entrada, 'cantidad_entrada')}
+                    onChange={(e) => {
+                      const numericValue = handleNumericInput(e.target.value);
+                      setInputValues(prev => ({ ...prev, cantidad_entrada: numericValue }));
+                      setFormData(prev => ({ ...prev, cantidad_entrada: numericValue }));
+                    }}
+                    onFocus={() => handleFieldFocus('cantidad_entrada', formData.cantidad_entrada)}
+                    onBlur={() => handleFieldBlur('cantidad_entrada')}
+                    disabled={isReadOnly}
+                  />
+                </div>
+              </div>
+
+              {/* Fecha de Vencimiento (si producto es vencible) */}
+              {formData.producto?.producto?.isVencible && (
+                <div className="mb-4">
+                  <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                    Fecha de Vencimiento *
+                  </label>
+                  <input
+                    type="date"
+                    className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                    style={{ 
+                      backgroundColor: colors.background, 
+                      color: colors.onSurface, 
+                      borderColor: colors.outlineVariant,
+                      colorScheme: isDarkMode ? 'dark' : 'light'
+                    }}
+                    value={formData.fecha_vencimiento}
+                    onChange={(e) => setFormData(prev => ({ ...prev, fecha_vencimiento: e.target.value }))}
+                    disabled={isReadOnly}
+                  />
+                </div>
+              )}
+
+              {/* Lista de Insumos */}
+              {fabricaciones.map((fabricacion, index) => (
+                <div key={fabricacion.id} className="mb-4 p-4 rounded-lg" style={{ backgroundColor: colors.background, border: '1px solid ' + colors.outlineVariant }}>
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="font-semibold" style={{ color: colors.onSurface }}>
+                      Insumo {index + 1}
+                    </h4>
+                    {fabricaciones.length > 1 && (
+                      <button
+                        onClick={() => removeFabricacion(fabricacion.id)}
+                        className="p-1"
+                      >
+                        <X size={20} style={{ color: '#F44336' }} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Producto Insumo y Cantidad */}
+                  <div className="mb-3 grid grid-cols-12 gap-4">
+                    <div className="col-span-8">
+                      <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                        Producto Insumo *
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                          style={{ 
+                            backgroundColor: colors.surface, 
+                            color: colors.onSurface, 
+                            borderColor: colors.outlineVariant
+                          }}
+                          placeholder="Buscar insumo..."
+                          value={fabricacion.productoSearchText}
+                          onChange={(e) => {
+                            updateFabricacion(fabricacion.id, 'productoSearchText', e.target.value);
+                            setFabricacionJustSelectedProducto(prev => ({ ...prev, [fabricacion.id]: false }));
+                            handleFabricacionProductoSearch(fabricacion.id, e.target.value);
+                          }}
+                          disabled={isReadOnly}
+                        />
+                        {fabricacionShowProductoDropdown[fabricacion.id] && !isReadOnly && (
+                          <div className="absolute z-10 w-full mt-1 rounded-lg overflow-hidden max-h-60 overflow-y-auto" style={{ backgroundColor: colors.surface, border: '1px solid ' + colors.outlineVariant }}>
+                            {fabricacionIsSearchingProductos[fabricacion.id] ? (
+                              <div className="flex items-center justify-center py-4">
+                                <div className="w-5 h-5 border-2 border-t-2 rounded-full animate-spin" style={{ borderColor: colors.primary, borderTopColor: 'transparent' }} />
+                              </div>
+                            ) : fabricacionProductoSearchResults[fabricacion.id]?.length > 0 ? (
+                              fabricacionProductoSearchResults[fabricacion.id].map((producto, index) => (
+                                <button
+                                  key={producto.id_servicio}
+                                  className="w-full px-4 py-3 text-left hover:bg-black/5 transition-colors"
+                                  style={{ color: colors.onSurface }}
+                                  onClick={() => handleProductoSelectFabricacion(fabricacion.id, producto)}
+                                >
+                                  {producto.nombre}
+                                </button>
+                              ))
+                            ) : (
+                              <div className="px-4 py-3" style={{ color: colors.outline }}>
+                                No se encontraron productos
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="col-span-4">
+                      <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                        Cantidad *
+                      </label>
+                      <input
+                        type="text"
+                        className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                        style={{ 
+                          backgroundColor: colors.surface, 
+                          color: colors.onSurface, 
+                          borderColor: colors.outlineVariant
+                        }}
+                        placeholder="Cantidad"
+                        value={fabricacion.cantidad_insumo}
+                        onChange={(e) => {
+                          const numericValue = handleNumericInput(e.target.value);
+                          const cantidad = parseFloat(numericValue) || 0;
+                          const stockActual = fabricacion.stock_actual || 0;
+                          if (cantidad > stockActual) {
+                            showToast({ type: 'warning', message: `La cantidad no puede exceder el stock disponible (${stockActual})` });
+                            return;
+                          }
+                          updateFabricacion(fabricacion.id, 'cantidad_insumo', numericValue);
+                          // Auto-crear nueva card si hay producto y cantidad
+                          if (fabricacion.producto && cantidad > 0) {
+                            const lastFabricacion = fabricaciones[fabricaciones.length - 1];
+                            if (lastFabricacion.id === fabricacion.id) {
+                              addNewFabricacion();
+                            }
+                          }
+                        }}
+                        disabled={isReadOnly}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Stock Info */}
+                  {fabricacion.producto && (
+                    <div className="flex gap-4 text-sm mb-3">
+                      <div>
+                        <span style={{ color: colors.outline }}>Stock actual: </span>
+                        <span style={{ color: colors.onSurface, fontWeight: '500' }}>{fabricacion.stock_actual}</span>
+                      </div>
+                      <div>
+                        <span style={{ color: colors.outline }}>Stock restante: </span>
+                        <span style={{ color: colors.onSurface, fontWeight: '500' }}>
+                          {Math.max(0, fabricacion.stock_actual - (parseFloat(fabricacion.cantidad_insumo) || 0))}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                </div>
+              ))}
+
+              {/* Botón para agregar otro insumo */}
+              {!isReadOnly && (
+                <button
+                  className="w-full rounded-lg px-4 py-3 flex items-center justify-center gap-2 transition-colors mb-4"
+                  style={{ 
+                    backgroundColor: fabricaciones[fabricaciones.length - 1]?.producto !== null ? colors.primary : colors.outlineVariant,
+                    color: fabricaciones[fabricaciones.length - 1]?.producto !== null ? '#fff' : colors.outline,
+                    opacity: fabricaciones[fabricaciones.length - 1]?.producto !== null ? 1 : 0.5
+                  }}
+                  onClick={addNewFabricacion}
+                  disabled={fabricaciones[fabricaciones.length - 1]?.producto === null}
+                >
+                  <Plus size={20} />
+                  Agregar Insumo
+                </button>
+              )}
+
+              {/* Info de cantidad de insumos */}
+              {fabricaciones.length > 0 && (
+                <div className="flex items-center gap-2 p-3 rounded-lg mb-4" style={{ backgroundColor: colors.primaryContainer }}>
+                  <Info size={18} style={{ color: isDarkMode ? colors.primary : '#fff' }} />
+                  <span className="text-sm" style={{ color: isDarkMode ? colors.primary : '#fff' }}>
+                    {fabricaciones.filter(f => f.producto !== null).length} insumo{fabricaciones.filter(f => f.producto !== null).length !== 1 ? 's' : ''} agregado{fabricaciones.filter(f => f.producto !== null).length !== 1 ? 's' : ''}
+                  </span>
+                </div>
+              )}
+
+              {/* Financial Information Section - Fabricación Mode */}
+              {getFabricacionFinancialInfo() && (
+                <div 
+                  className="rounded-2xl p-5 mb-4 border"
+                  style={{ 
+                    backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.8)' : 'rgba(248, 250, 252, 0.8)', 
+                    borderColor: isDarkMode ? 'rgba(148, 163, 184, 0.3)' : 'rgba(203, 213, 225, 0.5)' 
+                  }}
+                >
+                  <div className="flex items-center gap-2 mb-4">
+                    <TrendingUp size={20} style={{ color: colors.primary }} />
+                    <h3 className="text-lg font-semibold" style={{ color: colors.onSurface }}>
+                      Información Financiera
+                    </h3>
+                  </div>
+                  
+                  <div className="h-px mb-4" style={{ backgroundColor: colors.outlineVariant }} />
+                  
+                  <div className="grid grid-cols-2 gap-4 mb-4">
+                    <div>
+                      <p className="text-sm mb-1" style={{ color: colors.outline }}>Costo Total Insumos CUP</p>
+                      <p className="text-xl font-semibold" style={{ color: colors.primary }}>
+                        ${(getFabricacionFinancialInfo()?.costoTotalCup || 0).toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-sm mb-1" style={{ color: colors.outline }}>Costo Total Insumos USD</p>
+                      <p className="text-xl font-semibold" style={{ color: colors.primary }}>
+                        ${(getFabricacionFinancialInfo()?.costoTotalUsd || 0).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="h-px mb-4" style={{ backgroundColor: colors.outlineVariant }} />
+
+                  <div className="grid grid-cols-2 gap-4 mb-4">
+                    <div>
+                      <p className="text-sm mb-1" style={{ color: colors.outline }}>Ganancia Esperada CUP</p>
+                      <div 
+                        className="inline-block px-3 py-1 rounded-lg border"
+                        style={{ 
+                          backgroundColor: (getFabricacionFinancialInfo()?.gananciaCup || 0) >= 0 
+                            ? (isDarkMode ? 'rgba(76, 175, 80, 0.2)' : 'rgba(76, 175, 80, 0.1)') 
+                            : (isDarkMode ? 'rgba(244, 67, 54, 0.2)' : 'rgba(244, 67, 54, 0.1)'), 
+                          borderColor: (getFabricacionFinancialInfo()?.gananciaCup || 0) >= 0 ? '#4CAF50' : '#F44336' 
+                        }}
+                      >
+                        <p className="text-xl font-semibold" style={{ color: (getFabricacionFinancialInfo()?.gananciaCup || 0) >= 0 ? '#4CAF50' : '#F44336' }}>
+                          ${(getFabricacionFinancialInfo()?.gananciaCup || 0).toFixed(2)}
+                        </p>
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-sm mb-1" style={{ color: colors.outline }}>Ganancia Esperada USD</p>
+                      <div 
+                        className="inline-block px-3 py-1 rounded-lg border"
+                        style={{ 
+                          backgroundColor: (getFabricacionFinancialInfo()?.gananciaUsd || 0) >= 0 
+                            ? (isDarkMode ? 'rgba(76, 175, 80, 0.2)' : 'rgba(76, 175, 80, 0.1)') 
+                            : (isDarkMode ? 'rgba(244, 67, 54, 0.2)' : 'rgba(244, 67, 54, 0.1)'), 
+                          borderColor: (getFabricacionFinancialInfo()?.gananciaUsd || 0) >= 0 ? '#4CAF50' : '#F44336' 
+                        }}
+                      >
+                        <p className="text-xl font-semibold" style={{ color: (getFabricacionFinancialInfo()?.gananciaUsd || 0) >= 0 ? '#4CAF50' : '#F44336' }}>
+                          ${(getFabricacionFinancialInfo()?.gananciaUsd || 0).toFixed(2)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="h-px mb-4" style={{ backgroundColor: colors.outlineVariant }} />
+
+                  <div>
+                    <p className="text-sm mb-1" style={{ color: colors.outline }}>% Ganancia CUP y USD</p>
+                    <div 
+                      className="inline-block px-3 py-1 rounded-lg border"
+                      style={{ 
+                        backgroundColor: (getFabricacionFinancialInfo()?.porcentajeGananciaCup || 0) >= 0 
+                          ? (isDarkMode ? 'rgba(76, 175, 80, 0.2)' : 'rgba(76, 175, 80, 0.1)') 
+                          : (isDarkMode ? 'rgba(244, 67, 54, 0.2)' : 'rgba(244, 67, 54, 0.1)'), 
+                        borderColor: (getFabricacionFinancialInfo()?.porcentajeGananciaCup || 0) >= 0 ? '#4CAF50' : '#F44336' 
+                      }}
+                    >
+                      <p className="text-xl font-semibold" style={{ color: (getFabricacionFinancialInfo()?.porcentajeGananciaCup || 0) >= 0 ? '#4CAF50' : '#F44336' }}>
+                        {(getFabricacionFinancialInfo()?.porcentajeGananciaCup || 0).toFixed(2)}%
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
           {/* Action Buttons */}
           <div className="flex gap-3 mt-6">
             {isViewMode && (
@@ -1730,6 +2598,248 @@ export default function EntradaFormPage() {
                 onClick={handleUseSuggestedCosts}
               >
                 Usar Costos Sugeridos
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Costos de Fabricación */}
+      {showFabricacionCostModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="rounded-2xl p-6 max-w-md w-full shadow-2xl" style={{ backgroundColor: colors.surface }}>
+            <div className="flex items-center justify-between mb-4" style={{ borderBottom: '1px solid ' + colors.outlineVariant, paddingBottom: '16px' }}>
+              <h3 className="text-lg font-semibold" style={{ color: colors.onSurface }}>
+                Costo de Fabricación
+              </h3>
+              <button
+                onClick={() => setShowFabricacionCostModal(false)}
+                className="p-1"
+              >
+                <X size={24} style={{ color: colors.onSurface }} />
+              </button>
+            </div>
+
+            <p className="mb-4" style={{ color: colors.outline }}>
+              ¿Desea modificar el precio de costo del producto en todo el sistema?
+            </p>
+
+            <div className="flex gap-3 mb-6">
+              <button
+                className="flex-1 rounded-lg px-4 py-3 transition-colors font-medium"
+                style={{ 
+                  backgroundColor: !modifyProductPrice ? colors.primary : colors.background, 
+                  color: !modifyProductPrice ? '#fff' : colors.onSurface,
+                  border: '1px solid ' + colors.outlineVariant
+                }}
+                onClick={() => {
+                  setModifyProductPrice(false);
+                  setFabricacionCostOption(null);
+                }}
+              >
+                No
+              </button>
+              <button
+                className="flex-1 rounded-lg px-4 py-3 transition-colors font-medium"
+                style={{ 
+                  backgroundColor: modifyProductPrice ? colors.primary : colors.background, 
+                  color: modifyProductPrice ? '#fff' : colors.onSurface,
+                  border: '1px solid ' + colors.outlineVariant
+                }}
+                onClick={() => {
+                  setModifyProductPrice(true);
+                  setFabricacionCostOption('formula');
+                }}
+              >
+                Sí
+              </button>
+            </div>
+
+            {modifyProductPrice && (
+              <>
+                <p className="mb-4" style={{ color: colors.outline }}>
+                  ¿Desea actualizar el costo del producto "{formData.producto?.nombre || 'Producto'}"?
+                </p>
+
+                {/* Opción 1: Aplicar fórmula de costo promedio ponderado */}
+                <button
+                  className="w-full rounded-lg px-4 py-3 mb-3 flex items-center gap-3 transition-colors"
+                  style={{ 
+                    backgroundColor: colors.background, 
+                    border: fabricacionCostOption === 'formula' ? '2px solid ' + colors.primary : '1px solid ' + colors.outlineVariant
+                  }}
+                  onClick={() => setFabricacionCostOption('formula')}
+                >
+                  <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ border: '2px solid ' + colors.outline }}>
+                    {fabricacionCostOption === 'formula' && (
+                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: colors.primary }} />
+                    )}
+                  </div>
+                  <span style={{ color: colors.onSurface }}>
+                    Aplicar fórmula de costo promedio ponderado
+                  </span>
+                </button>
+
+                {fabricacionCostOption === 'formula' && (
+                  <div className="p-4 rounded-lg mb-4" style={{ backgroundColor: colors.background, border: '1px solid ' + colors.outlineVariant }}>
+                    <p className="text-sm font-semibold mb-3" style={{ color: colors.onSurface }}>
+                      Costo calculado (fórmula de costo promedio ponderado)
+                    </p>
+                    <div className="flex justify-between mb-2">
+                      <span style={{ color: colors.outline }}>Costo CUP (viejo):</span>
+                      <span style={{ color: colors.outline }}>
+                        ${(() => {
+                          const productoTiendaCosto = formData.producto?.tiendas_servicio?.find(
+                            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+                          );
+                          const costo = parseFloat(productoTiendaCosto?.costo_cup) || 0;
+                          return costo.toFixed(2);
+                        })()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between mb-2">
+                      <span style={{ color: colors.outline }}>Costo CUP (nuevo):</span>
+                      <span style={{ color: colors.onSurface, fontWeight: '500' }}>
+                        ${(() => {
+                          const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+                          let costoTotalInsumosCup = 0;
+                          validFabricaciones.forEach((f: any) => {
+                            costoTotalInsumosCup += (parseFloat(f.cantidad_insumo) || 0) * (parseFloat(f.costo_insumo_cup) || 0);
+                          });
+                          const cantidadProducida = parseFloat(formData.cantidad_entrada) || 1;
+                          const costoPorUnidadCupSumatoria = cantidadProducida > 0 ? costoTotalInsumosCup / cantidadProducida : 0;
+                          return costoPorUnidadCupSumatoria.toFixed(2);
+                        })()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between mb-2">
+                      <span style={{ color: colors.outline }}>Costo USD (viejo):</span>
+                      <span style={{ color: colors.outline }}>
+                        ${(() => {
+                          const productoTiendaCosto = formData.producto?.tiendas_servicio?.find(
+                            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+                          );
+                          const costo = parseFloat(productoTiendaCosto?.costo_usd) || 0;
+                          return costo.toFixed(2);
+                        })()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span style={{ color: colors.outline }}>Costo USD (nuevo):</span>
+                      <span style={{ color: colors.onSurface, fontWeight: '500' }}>
+                        ${(() => {
+                          const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+                          let costoTotalInsumosUsd = 0;
+                          validFabricaciones.forEach((f: any) => {
+                            costoTotalInsumosUsd += (parseFloat(f.cantidad_insumo) || 0) * (parseFloat(f.costo_insumo_usd) || 0);
+                          });
+                          const cantidadProducida = parseFloat(formData.cantidad_entrada) || 1;
+                          const costoPorUnidadUsdSumatoria = cantidadProducida > 0 ? costoTotalInsumosUsd / cantidadProducida : 0;
+                          return costoPorUnidadUsdSumatoria.toFixed(2);
+                        })()}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Opción 2: Usar costo actual */}
+                <button
+                  className="w-full rounded-lg px-4 py-3 mb-3 flex items-center gap-3 transition-colors"
+                  style={{ 
+                    backgroundColor: colors.background, 
+                    border: fabricacionCostOption === 'actual' ? '2px solid ' + colors.primary : '1px solid ' + colors.outlineVariant
+                  }}
+                  onClick={() => setFabricacionCostOption('actual')}
+                >
+                  <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ border: '2px solid ' + colors.outline }}>
+                    {fabricacionCostOption === 'actual' && (
+                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: colors.primary }} />
+                    )}
+                  </div>
+                  <span style={{ color: colors.onSurface }}>
+                    Usar costo actual del producto
+                  </span>
+                </button>
+
+                {/* Opción 3: Ingresar manualmente */}
+                <button
+                  className="w-full rounded-lg px-4 py-3 mb-3 flex items-center gap-3 transition-colors"
+                  style={{ 
+                    backgroundColor: colors.background, 
+                    border: fabricacionCostOption === 'manual' ? '2px solid ' + colors.primary : '1px solid ' + colors.outlineVariant
+                  }}
+                  onClick={() => setFabricacionCostOption('manual')}
+                >
+                  <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ border: '2px solid ' + colors.outline }}>
+                    {fabricacionCostOption === 'manual' && (
+                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: colors.primary }} />
+                    )}
+                  </div>
+                  <span style={{ color: colors.onSurface }}>
+                    Ingresar costo manualmente
+                  </span>
+                </button>
+
+                {fabricacionCostOption === 'manual' && (
+                  <div className="grid grid-cols-2 gap-3 mb-4">
+                    <div>
+                      <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                        Costo CUP
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                        style={{ 
+                          backgroundColor: colors.background, 
+                          color: colors.onSurface, 
+                          borderColor: colors.outlineVariant
+                        }}
+                        placeholder="Costo CUP"
+                        value={fabricacionManualCostCup}
+                        onChange={(e) => setFabricacionManualCostCup(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
+                        Costo USD
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
+                        style={{ 
+                          backgroundColor: colors.background, 
+                          color: colors.onSurface, 
+                          borderColor: colors.outlineVariant
+                        }}
+                        placeholder="Costo USD"
+                        value={fabricacionManualCostUsd}
+                        onChange={(e) => setFabricacionManualCostUsd(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="flex gap-3 mt-6">
+              <button
+                className="flex-1 rounded-lg px-4 py-3 transition-colors font-medium"
+                style={{ backgroundColor: colors.outlineVariant, color: colors.outline }}
+                onClick={() => setShowFabricacionCostModal(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                className="flex-1 rounded-lg px-4 py-3 transition-colors font-medium"
+                style={{ backgroundColor: colors.primary, color: '#fff' }}
+                onClick={() => {
+                  setShowFabricacionCostModal(false);
+                  executeSaveFabricacion();
+                }}
+              >
+                Guardar
               </button>
             </div>
           </div>

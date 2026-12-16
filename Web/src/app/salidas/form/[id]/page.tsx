@@ -11,6 +11,7 @@ import { Toast } from '../../../../components/common/Toast';
 import { createSalida, updateSalida, getSalidaById } from '../../../../services/salidaService';
 import { getProductos, getProductoById } from '../../../../services/productoService';
 import { getTiendas } from '../../../../services/tiendaService';
+import { getServicios } from '../../../../services/servicioService';
 import { ChevronLeft, Save, X } from 'lucide-react';
 import { useResponsive } from '../../../../hooks/useResponsive';
 
@@ -43,6 +44,12 @@ export default function SalidaFormPage() {
   const [showTipoSalidaDropdown, setShowTipoSalidaDropdown] = useState(false);
   const [tipoSalidaSearchText, setTipoSalidaSearchText] = useState('');
 
+  // Gun scanner states
+  const gunScannerInputRef = useRef<HTMLInputElement>(null);
+  const [gunScannerInput, setGunScannerInput] = useState('');
+  const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
+  const [lastScannedTimestamp, setLastScannedTimestamp] = useState<number | null>(null);
+
   const isDarkMode = typeof isDark === 'boolean' ? isDark : isDark === 'true';
   const isAdmin = user?.rol === 'Administrador';
 
@@ -67,11 +74,113 @@ export default function SalidaFormPage() {
   });
 
   const [originalCantidad, setOriginalCantidad] = useState(0);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
+
+  const formatTo2Decimals = (value: number | null | string): string => {
+    if (value === null || value === undefined || value === '') return '';
+    const num = typeof value === 'string' ? parseFloat(value) : value;
+    if (isNaN(num)) return '';
+    return num.toFixed(2);
+  };
+
+  const formatTo5Decimals = (value: number | null | string): string => {
+    if (value === null || value === undefined || value === '') return '';
+    const num = typeof value === 'string' ? parseFloat(value) : value;
+    if (isNaN(num)) return '';
+    return num.toFixed(5);
+  };
+
+  const getFormattedValue = (value: number | null | string, fieldName: string): string => {
+    if (focusedField === fieldName) {
+      return inputValues[fieldName] || formatTo5Decimals(value);
+    }
+    return formatTo2Decimals(value);
+  };
+
+  const handleNumericInput = (value: string): string => {
+    const numericValue = value.replace(/[^0-9.]/g, '');
+    const parts = numericValue.split('.');
+    return parts.length > 2 ? parts[0] + '.' + parts.slice(1).join('') : numericValue;
+  };
+
+  const handleFieldFocus = (fieldName: string, currentValue: string) => {
+    setFocusedField(fieldName);
+    setInputValues(prev => ({ ...prev, [fieldName]: currentValue }));
+  };
+
+  const handleFieldBlur = (fieldName: string) => {
+    setFocusedField(null);
+    setInputValues(prev => ({ ...prev, [fieldName]: '' }));
+  };
 
   // Reset navigation loading state when page loads
   useEffect(() => {
     setNavigating(false);
   }, [setNavigating]);
+
+  // Handle gun scanner input
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && gunScannerInput.trim()) {
+        e.preventDefault();
+        handleGunScannerCode(gunScannerInput.trim());
+        setGunScannerInput('');
+      }
+    };
+
+    const focusInterval = setInterval(() => {
+      const activeElement = document.activeElement;
+      const isInputFocused = activeElement && (
+        activeElement.tagName === 'INPUT' ||
+        activeElement.tagName === 'TEXTAREA' ||
+        activeElement.getAttribute('contenteditable') === 'true'
+      );
+      
+      if (gunScannerInputRef.current && !isInputFocused && document.activeElement !== gunScannerInputRef.current && !isReadOnly) {
+        gunScannerInputRef.current.focus();
+      }
+    }, 100);
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      clearInterval(focusInterval);
+    };
+  }, [gunScannerInput, formData.tienda, isReadOnly]);
+
+  const handleGunScannerCode = async (code: string) => {
+    if (!formData.tienda) {
+      showToast({ type: 'warning', message: 'Selecciona una tienda primero' });
+      return;
+    }
+
+    const now = Date.now();
+    if (lastScannedCode === code && lastScannedTimestamp && now - lastScannedTimestamp < 2000) {
+      return;
+    }
+
+    setLastScannedCode(code);
+    setLastScannedTimestamp(now);
+
+    try {
+      const filters: any = { codigo: code, fetchProducto: true };
+      filters.id_tienda = formData.tienda.id_tienda;
+
+      const products = await getServicios(filters, 1, 10);
+      
+      if (products.data && products.data.length > 0) {
+        handleProductoSelect(products.data[0]);
+        showToast({ type: 'success', message: `Producto cargado: ${products.data[0].nombre}` });
+      } else {
+        showToast({ type: 'error', message: 'Producto no encontrado con este código' });
+      }
+    } catch (error) {
+      console.error('Error searching product by code:', error);
+      showToast({ type: 'error', message: 'Error al buscar producto' });
+    }
+  };
 
   const loadCustomSalidaTypes = async () => {
     try {
@@ -429,6 +538,16 @@ export default function SalidaFormPage() {
         toastKey={toast.key}
       />
 
+      {/* Hidden input for gun scanner */}
+      <input
+        ref={gunScannerInputRef}
+        type="text"
+        value={gunScannerInput}
+        onChange={(e) => setGunScannerInput(e.target.value)}
+        style={{ position: 'absolute', opacity: 0, top: -1000, left: -1000 }}
+        tabIndex={-1}
+      />
+
       <div 
         className="min-h-screen"
         style={{ backgroundColor: colors.background }}
@@ -441,17 +560,19 @@ export default function SalidaFormPage() {
           currentRoute="salidas"
         />
 
-        <div style={{ 
+        <div className="flex justify-center" style={{ 
           marginTop: '80px',
-          marginRight: 'auto',
-          marginBottom: '0',
-          marginLeft: isDesktop ? '120px' : 'auto',
-          paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
-          paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
-          paddingBottom: '120px',
-          paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
-          maxWidth: isDesktop ? '800px' : '100%',
+          marginLeft: isDesktop ? '120px' : '0',
+          marginRight: isDesktop ? '0' : 'auto',
+          paddingRight: isMobile ? '20px' : isTablet ? '32px' : '0',
+          paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '0',
         }}>
+          <div style={{ 
+            paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
+            paddingBottom: '120px',
+            maxWidth: isDesktop ? '800px' : '100%',
+            width: '100%',
+          }}>
           {isFetchingSalida ? (
             <div className="flex items-center justify-center py-12">
               <div className="w-8 h-8 border-2 border-t-2 rounded-full animate-spin" style={{ borderColor: colors.primary, borderTopColor: 'transparent' }} />
@@ -605,7 +726,7 @@ export default function SalidaFormPage() {
                     Cantidad Total *
                   </label>
                   <input
-                    type="number"
+                    type="text"
                     className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
                     style={{ 
                       backgroundColor: colors.background, 
@@ -613,17 +734,18 @@ export default function SalidaFormPage() {
                       borderColor: colors.outlineVariant
                     }}
                     placeholder="Cantidad"
-                    value={formData.cantidad_total}
+                    value={getFormattedValue(formData.cantidad_total, 'cantidad_total')}
                     onChange={(e) => {
-                      const sanitizedText = e.target.value.replace(/-/g, '');
+                      const numericValue = handleNumericInput(e.target.value);
+                      setInputValues(prev => ({ ...prev, cantidad_total: numericValue }));
                       
                       const stockInfo = getStockInfo();
                       if (stockInfo) {
                         const maxValue = isEditMode ? stockInfo.cantidad + originalCantidad : stockInfo.cantidad;
-                        const newValue = parseFloat(sanitizedText);
+                        const newValue = parseFloat(numericValue);
                         
-                        if (sanitizedText === '') {
-                          setFormData(prev => ({ ...prev, cantidad_total: sanitizedText }));
+                        if (numericValue === '') {
+                          setFormData(prev => ({ ...prev, cantidad_total: numericValue }));
                           return;
                         }
                         
@@ -635,8 +757,10 @@ export default function SalidaFormPage() {
                           return;
                         }
                       }
-                      setFormData(prev => ({ ...prev, cantidad_total: sanitizedText }));
+                      setFormData(prev => ({ ...prev, cantidad_total: numericValue }));
                     }}
+                    onFocus={() => handleFieldFocus('cantidad_total', formData.cantidad_total)}
+                    onBlur={() => handleFieldBlur('cantidad_total')}
                     disabled={isReadOnly}
                   />
                 </div>
@@ -886,6 +1010,7 @@ export default function SalidaFormPage() {
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
     </>

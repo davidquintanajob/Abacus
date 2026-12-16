@@ -111,3 +111,39 @@ export const createEntradasBulk = async (entradasData: any) => {
     throw err;
   }
 };
+
+export const createEntradaConFabricacion = async (entradaData: any, fabricacionesData: any) => {
+  try {
+    const response = await api.post('/entrada/con-fabricacion', {
+      entrada: entradaData,
+      fabricaciones: fabricacionesData
+    });
+    return response.data;
+  } catch (error: any) {
+    const errorMessage = error.response?.data?.errors?.[0] || 
+                        error.response?.data?.message || 
+                        error.message ||
+                        'Error al crear entrada con fabricación';
+    const err = new Error(errorMessage) as ApiError;
+    err.code = error.response?.status ?? error.code ?? null;
+    throw err;
+  }
+};
+
+export const updateEntradaConFabricacion = async (id: string | number, entradaData: any, fabricacionesData: any) => {
+  try {
+    const response = await api.put(`/entrada/${id}/con-fabricacion`, {
+      entrada: entradaData,
+      fabricaciones: fabricacionesData
+    });
+    return response.data;
+  } catch (error: any) {
+    const errorMessage = error.response?.data?.errors?.[0] || 
+                        error.response?.data?.message || 
+                        error.message ||
+                        'Error al actualizar entrada con fabricación';
+    const err = new Error(errorMessage) as ApiError;
+    err.code = error.response?.status ?? error.code ?? null;
+    throw err;
+  }
+};

@@ -481,12 +481,27 @@ export default function ProductoFormPage() {
       if (scannedCodes) {
         try {
           const codes = JSON.parse(scannedCodes);
-          setFormData(prev => ({ ...prev, codigoList: codes }));
           sessionStorage.removeItem('scannedCodes');
           setIsCodesExpanded(true);
           hasProcessedScannedCodesRef.current = true;
           showToast({ type: 'success', message: `${codes.length} códigos agregados` });
-          // Don't restore formData when we have scanned codes - we already set the codes
+          
+          // Restore form data but keep the scanned codes
+          const savedFormData = sessionStorage.getItem('productoFormData');
+          if (savedFormData) {
+            try {
+              const parsedFormData = JSON.parse(savedFormData);
+              setFormData({ ...parsedFormData, codigoList: codes });
+              sessionStorage.removeItem('productoFormData');
+            } catch (error) {
+              console.error('Error parsing saved form data:', error);
+              // Fallback: just set the codes
+              setFormData(prev => ({ ...prev, codigoList: codes }));
+            }
+          } else {
+            // No saved form data, just set the codes
+            setFormData(prev => ({ ...prev, codigoList: codes }));
+          }
           return;
         } catch (error) {
           console.error('Error parsing scanned codes:', error);

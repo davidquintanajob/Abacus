@@ -23,7 +23,7 @@ export default function MovimientoCreatePage() {
   const tiendaId = searchParams.get('tiendaId');
   const { colors, isDark } = useTheme();
   const { user, movimientoAccessLevels, movimientoManagePermissions } = useAuth();
-  const { showToast } = useToast();
+  const { toast, showToast, hideToast } = useToast();
   const { isDesktop, isMobile, isTablet } = useResponsive();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -41,6 +41,12 @@ export default function MovimientoCreatePage() {
 
   const predefinedMovimientoTypes = ['Transferencia', 'Ajuste', 'Devolucion'];
   const [customMovimientoTypes, setCustomMovimientoTypes] = useState<string[]>([]);
+
+  // Gun scanner states
+  const gunScannerInputRef = useRef<HTMLInputElement>(null);
+  const [gunScannerInput, setGunScannerInput] = useState('');
+  const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
+  const [lastScannedTimestamp, setLastScannedTimestamp] = useState<number | null>(null);
 
   const [formData, setFormData] = useState({
     tipo_movimiento: 'Transferencia',
@@ -60,6 +66,46 @@ export default function MovimientoCreatePage() {
     nota: '',
     servicio_tienda: null,
   });
+
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
+
+  const formatTo2Decimals = (value: number | null | string): string => {
+    if (value === null || value === undefined || value === '') return '';
+    const num = typeof value === 'string' ? parseFloat(value) : value;
+    if (isNaN(num)) return '';
+    return num.toFixed(2);
+  };
+
+  const formatTo5Decimals = (value: number | null | string): string => {
+    if (value === null || value === undefined || value === '') return '';
+    const num = typeof value === 'string' ? parseFloat(value) : value;
+    if (isNaN(num)) return '';
+    return num.toFixed(5);
+  };
+
+  const getFormattedValue = (value: number | null | string, fieldName: string): string => {
+    if (focusedField === fieldName) {
+      return inputValues[fieldName] || formatTo5Decimals(value);
+    }
+    return formatTo2Decimals(value);
+  };
+
+  const handleNumericInput = (value: string): string => {
+    const numericValue = value.replace(/[^0-9.]/g, '');
+    const parts = numericValue.split('.');
+    return parts.length > 2 ? parts[0] + '.' + parts.slice(1).join('') : numericValue;
+  };
+
+  const handleFieldFocus = (fieldName: string, currentValue: string) => {
+    setFocusedField(fieldName);
+    setInputValues(prev => ({ ...prev, [fieldName]: currentValue }));
+  };
+
+  const handleFieldBlur = (fieldName: string) => {
+    setFocusedField(null);
+    setInputValues(prev => ({ ...prev, [fieldName]: '' }));
+  };
 
   const isDarkMode = typeof isDark === 'boolean' ? isDark : isDark === 'true';
   const isAdmin = user?.rol === 'Administrador';
@@ -90,6 +136,112 @@ export default function MovimientoCreatePage() {
     };
     loadCustomMovimientoTypes();
   }, []);
+
+  // Handle gun scanner input
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      console.log('[Gun Scanner] Key pressed:', e.key, 'Input value:', gunScannerInput);
+      if (e.key === 'Enter' && gunScannerInput.trim()) {
+        e.preventDefault();
+        console.log('[Gun Scanner] Processing code:', gunScannerInput.trim());
+        handleGunScannerCode(gunScannerInput.trim());
+        setGunScannerInput('');
+      }
+    };
+
+    const focusInterval = setInterval(() => {
+      const activeElement = document.activeElement;
+      const isInputFocused = activeElement && (
+        activeElement.tagName === 'INPUT' ||
+        activeElement.tagName === 'TEXTAREA' ||
+        activeElement.getAttribute('contenteditable') === 'true'
+      );
+      
+      if (gunScannerInputRef.current && !isInputFocused && document.activeElement !== gunScannerInputRef.current) {
+        gunScannerInputRef.current.focus();
+      }
+    }, 100);
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      clearInterval(focusInterval);
+    };
+  }, [gunScannerInput]);
+
+  const handleGunScannerCode = async (code: string) => {
+    console.log('[Gun Scanner] handleGunScannerCode called with code:', code);
+    console.log('[Gun Scanner] formData.tienda_origen:', formData.tienda_origen);
+    
+    if (!formData.tienda_origen) {
+      console.log('[Gun Scanner] No tienda_origen, showing warning');
+      showToast({ type: 'warning', message: 'Selecciona una tienda de origen primero' });
+      return;
+    }
+
+    const now = Date.now();
+    if (lastScannedCode === code && lastScannedTimestamp && now - lastScannedTimestamp < 2000) {
+      console.log('[Gun Scanner] Debounce: same code scanned too recently');
+      return;
+    }
+
+    setLastScannedCode(code);
+    setLastScannedTimestamp(now);
+
+    console.log('[Gun Scanner] Searching for product with code:', code, 'in tienda:', formData.tienda_origen.id_tienda);
+
+    try {
+      const filters: any = { codigo: code, fetchProducto: true };
+      filters.id_tienda = formData.tienda_origen.id_tienda;
+
+      const products = await getServicios(filters, 1, 10);
+      console.log('[Gun Scanner] Products found:', products);
+      
+      if (products.data && products.data.length > 0) {
+        const servicio = products.data[0];
+        const tiendaServicio = servicio.tiendas_servicio?.find(
+          (ts: any) => ts.id_tienda === formData.tienda_origen.id_tienda
+        );
+        
+        console.log('[Gun Scanner] Setting movimiento item:', servicio);
+        
+        if (!tiendaServicio) {
+          showToast({ type: 'error', message: 'Producto no disponible en esta tienda' });
+          return;
+        }
+        
+        // Create producto object with same structure as productosOrigen
+        const productoObj = {
+          id_servicio_tienda: tiendaServicio.id_servicio_tienda,
+          servicio: servicio,
+          cantidad: tiendaServicio?.cantidad || 0,
+        };
+        
+        // Add to productosOrigen if not already there
+        const existingProducto = productosOrigen.find(p => p.id_servicio_tienda === tiendaServicio.id_servicio_tienda);
+        if (!existingProducto) {
+          setProductosOrigen(prev => [...prev, productoObj]);
+        }
+        
+        setMovimientoItem(prev => ({
+          ...prev,
+          id_servicio: servicio.id_servicio,
+          servicio_tienda: productoObj,
+          cantidad: '1',
+        }));
+        setServicioSearchText('');
+        setShowServicioDropdown(false);
+        showToast({ type: 'success', message: `Producto cargado: ${servicio.nombre}` });
+      } else {
+        console.log('[Gun Scanner] No products found');
+        showToast({ type: 'error', message: 'Producto no encontrado con este código' });
+      }
+    } catch (error) {
+      console.error('[Gun Scanner] Error searching product by code:', error);
+      showToast({ type: 'error', message: 'Error al buscar producto' });
+    }
+  };
 
   const loadPreselectedProduct = async (productoId: string) => {
     if (hasLoadedPreselectedProduct) return;
@@ -358,6 +510,16 @@ export default function MovimientoCreatePage() {
       className="min-h-screen"
       style={{ backgroundColor: colors.background }}
     >
+      {/* Hidden input for gun scanner */}
+      <input
+        ref={gunScannerInputRef}
+        type="text"
+        value={gunScannerInput}
+        onChange={(e) => setGunScannerInput(e.target.value)}
+        style={{ position: 'absolute', opacity: 0, top: -1000, left: -1000 }}
+        tabIndex={-1}
+      />
+
       <Header 
         showBackButton={true}
         onBackPress={() => router.push('/movimientos')}
@@ -367,17 +529,19 @@ export default function MovimientoCreatePage() {
         hideUserIcon={true}
       />
 
-      <div style={{ 
+      <div className="flex justify-center" style={{ 
         marginTop: '80px',
-        marginRight: 'auto',
-        marginBottom: '0',
-        marginLeft: isDesktop ? '120px' : 'auto',
-        paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
-        paddingRight: isMobile ? '20px' : isTablet ? '32px' : '40px',
-        paddingBottom: '40px',
-        paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '40px',
-        maxWidth: isDesktop ? '900px' : '100%',
+        marginLeft: isDesktop ? '120px' : '0',
+        marginRight: isDesktop ? '0' : 'auto',
+        paddingRight: isMobile ? '20px' : isTablet ? '32px' : '0',
+        paddingLeft: isMobile ? '20px' : isTablet ? '32px' : '0',
       }}>
+        <div style={{ 
+          paddingTop: isMobile ? '20px' : isTablet ? '32px' : '20px',
+          paddingBottom: '40px',
+          maxWidth: isDesktop ? '900px' : '100%',
+          width: '100%',
+        }}>
         {/* Form Card */}
         <div 
           className="rounded-2xl p-5 mb-6 shadow-lg"
@@ -697,8 +861,7 @@ export default function MovimientoCreatePage() {
               <div style={{ flex: 0.3 }}>
                 <label style={{ color: colors.outline, fontSize: '14px', marginBottom: '8px', display: 'block' }}>Cantidad *</label>
                 <input
-                  type="number"
-                  step="0.01"
+                  type="text"
                   className="w-full p-3 rounded-lg border-2"
                   style={{ 
                     backgroundColor: colors.background, 
@@ -706,8 +869,14 @@ export default function MovimientoCreatePage() {
                     borderColor: colors.outlineVariant
                   }}
                   placeholder="0.00"
-                  value={movimientoItem.cantidad}
-                  onChange={(e) => setMovimientoItem(prev => ({ ...prev, cantidad: e.target.value }))}
+                  value={getFormattedValue(movimientoItem.cantidad, 'cantidad')}
+                  onChange={(e) => {
+                    const numericValue = handleNumericInput(e.target.value);
+                    setInputValues(prev => ({ ...prev, cantidad: numericValue }));
+                    setMovimientoItem(prev => ({ ...prev, cantidad: numericValue }));
+                  }}
+                  onFocus={() => handleFieldFocus('cantidad', movimientoItem.cantidad)}
+                  onBlur={() => handleFieldBlur('cantidad')}
                 />
               </div>
             </div>
@@ -805,8 +974,17 @@ export default function MovimientoCreatePage() {
           </button>
         </div>
       </div>
+      </div>
 
-      <Toast />
+      <Toast
+        visible={toast.visible}
+        type={toast.type}
+        message={toast.message}
+        code={toast.code}
+        duration={toast.duration}
+        onHide={hideToast}
+        toastKey={toast.key}
+      />
     </div>
   );
 }
