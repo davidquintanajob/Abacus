@@ -985,9 +985,6 @@ export default function SalidasPage() {
                                 Tipo: {salida.tipo_salida || 'N/A'}
                               </p>
                               <p className="text-sm" style={{ color: colors.outline, fontFamily: 'Inter, sans-serif' }}>
-                                Descripción: {salida.descripcion || '-'}
-                              </p>
-                              <p className="text-sm" style={{ color: colors.outline, fontFamily: 'Inter, sans-serif' }}>
                                 Tienda: {salida.servicioTienda?.tienda?.nombre || 'N/A'}
                               </p>
                               <p className="text-sm" style={{ color: colors.outline, fontFamily: 'Inter, sans-serif' }}>
@@ -1048,7 +1045,6 @@ export default function SalidasPage() {
                               </>
                             )}
                             <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '120px' }}>Fecha</th>
-                            <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '200px' }}>Descripción</th>
                             <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '150px' }}>Usuario</th>
                             {canManageSalidas && (
                               <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '100px' }}>Acciones</th>
@@ -1088,9 +1084,6 @@ export default function SalidasPage() {
                                 )}
                                 <td className="px-4 py-3 text-sm" style={{ color: colors.onSurface }}>
                                   {new Date(salida.fecha).toLocaleDateString()}
-                                </td>
-                                <td className="px-4 py-3 text-sm" style={{ color: colors.onSurface }}>
-                                  {salida.descripcion || '-'}
                                 </td>
                                 <td className="px-4 py-3 text-sm" style={{ color: colors.onSurface }}>
                                   {salida.usuario?.nombre_natural || 'N/A'}
@@ -1548,9 +1541,6 @@ export default function SalidasPage() {
                             </h3>
                             <p className="text-sm" style={{ color: colors.outline }}>
                               Tipo: {salida.tipo_salida || 'N/A'}
-                            </p>
-                            <p className="text-sm" style={{ color: colors.outline }}>
-                              Descripción: {salida.descripcion || '-'}
                             </p>
                             <p className="text-sm" style={{ color: colors.outline }}>
                               Tienda: {salida.servicioTienda?.tienda?.nombre || 'N/A'}

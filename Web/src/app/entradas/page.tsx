@@ -1499,16 +1499,6 @@ export default function EntradasPage() {
                           >
                             {entrada.servicioTienda?.servicio?.nombre || 'N/A'}
                           </h3>
-                          <div 
-                            className="px-3 py-1 rounded-full text-xs font-semibold flex-shrink-0"
-                            style={{ 
-                              backgroundColor: getCantidadStatus(entrada).bgColor,
-                              color: getCantidadStatus(entrada).color,
-                              fontFamily: 'Inter, sans-serif'
-                            }}
-                          >
-                            {getCantidadStatus(entrada).label}
-                          </div>
                         </div>
                         <p className="text-sm" style={{ color: colors.outline, fontFamily: 'Inter, sans-serif' }}>
                           Código Lote: {entrada.codigo_lote}
@@ -1516,13 +1506,25 @@ export default function EntradasPage() {
                         <p className="text-sm" style={{ color: colors.outline, fontFamily: 'Inter, sans-serif' }}>
                           Tienda: {entrada.servicioTienda?.tienda?.nombre || 'N/A'}
                         </p>
+                        <p className="text-sm" style={{ color: colors.outline, fontFamily: 'Inter, sans-serif' }}>
+                          Usuario: {entrada.usuario?.nombre_natural || 'N/A'}
+                        </p>
                         <div className="flex items-center gap-2 mt-1">
                           <span className="text-sm font-semibold" style={{ color: colors.primary, fontFamily: 'Inter, sans-serif' }}>
                             Inicial: {entrada.cantidad_entrada}
                           </span>
-                          <span className="text-sm font-semibold" style={{ color: colors.primary, fontFamily: 'Inter, sans-serif' }}>
-                            | Actual: {entrada.cantidad_restante || 0}
-                          </span>
+                          <div 
+                            className="px-3 py-1 rounded-full text-xs font-semibold flex-shrink-0"
+                            style={{ 
+                              backgroundColor: getCantidadStatus(entrada).bgColor,
+                              color: getCantidadStatus(entrada).color,
+                              borderColor: getCantidadStatus(entrada).borderColor,
+                              border: '1px solid',
+                              fontFamily: 'Inter, sans-serif'
+                            }}
+                          >
+                            Actual: {entrada.cantidad_restante || 0}
+                          </div>
                         </div>
                         {canManageEntradas && (
                           <p className="text-sm font-semibold" style={{ color: colors.primary, fontFamily: 'Inter, sans-serif' }}>
@@ -1566,6 +1568,7 @@ export default function EntradasPage() {
                       <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '200px' }}>Producto</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '120px' }}>Código Lote</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '150px' }}>Tienda</th>
+                      <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '150px' }}>Usuario</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '150px' }}>Proveedor</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '80px' }}>Inicial</th>
                       <th className="px-4 py-3 text-left text-sm font-semibold text-white" style={{ width: '80px' }}>Actual</th>
@@ -1610,13 +1613,26 @@ export default function EntradasPage() {
                             {entrada.servicioTienda?.tienda?.nombre || 'N/A'}
                           </td>
                           <td className="px-4 py-3 text-sm" style={{ color: colors.onSurface }}>
+                            {entrada.usuario?.nombre_natural || 'N/A'}
+                          </td>
+                          <td className="px-4 py-3 text-sm" style={{ color: colors.onSurface }}>
                             {entrada.nombre_proveedor || '-'}
                           </td>
                           <td className="px-4 py-3 text-sm" style={{ color: colors.onSurface }}>
                             {entrada.cantidad_entrada}
                           </td>
-                          <td className="px-4 py-3 text-sm font-medium" style={{ color: actualColor }}>
-                            {cantidadActual}
+                          <td className="px-4 py-3 text-sm font-medium">
+                            <span
+                              className="px-2 py-1 rounded-full text-xs font-semibold"
+                              style={{ 
+                                backgroundColor: getCantidadStatus(entrada).bgColor,
+                                color: getCantidadStatus(entrada).color,
+                                borderColor: getCantidadStatus(entrada).borderColor,
+                                border: '1px solid'
+                              }}
+                            >
+                              {cantidadActual}
+                            </span>
                           </td>
                           {canManageEntradas && (
                             <>

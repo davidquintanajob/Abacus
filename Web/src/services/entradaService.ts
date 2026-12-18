@@ -114,8 +114,8 @@ export const createEntradasBulk = async (entradasData: any) => {
 
 export const createEntradaConFabricacion = async (entradaData: any, fabricacionesData: any) => {
   try {
-    const response = await api.post('/entrada/con-fabricacion', {
-      entrada: entradaData,
+    const response = await api.post('/entrada/fabricacion', {
+      ...entradaData,
       fabricaciones: fabricacionesData
     });
     return response.data;

@@ -10,7 +10,7 @@ import { SidebarNavigation } from '../../../../components/layout/SidebarNavigati
 import { Toast } from '../../../../components/common/Toast';
 import { useResponsive } from '../../../../hooks/useResponsive';
 import { getTiendas } from '../../../../services/tiendaService';
-import { getProductos, getProductoById } from '../../../../services/productoService';
+import { getProductos, getProductoById, updateProducto } from '../../../../services/productoService';
 import { getServicios } from '../../../../services/servicioService';
 import { createEntrada, updateEntrada, getEntradaById, createEntradaConFabricacion, updateEntradaConFabricacion } from '../../../../services/entradaService';
 import { 
@@ -89,11 +89,36 @@ export default function EntradaFormPage() {
   const [fabricacionManualCostUsd, setFabricacionManualCostUsd] = useState('');
   const [modifyProductPrice, setModifyProductPrice] = useState(false);
   
+  // Estado para guardar la entrada completa (incluyendo cantidad_restante)
+  const [entrada, setEntrada] = useState<any>(null);
+  
   // Gun scanner states
   const gunScannerInputRef = useRef<HTMLInputElement>(null);
   const [gunScannerInput, setGunScannerInput] = useState('');
   const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
   const [lastScannedTimestamp, setLastScannedTimestamp] = useState<number | null>(null);
+  const [isUserInteracting, setIsUserInteracting] = useState(false);
+  
+  // Ref to prevent auto-add during product selection
+  const isSelectingProductRef = useRef(false);
+  
+  // Ref to track previous search texts to prevent unnecessary effect triggers
+  const prevSearchTextsRef = useRef<Record<number, string>>({});
+  
+  // Ref to track scroll position before adding new entrada
+  const scrollPositionRef = useRef(0);
+  
+  // Ref to track the element that was clicked
+  const clickedElementRef = useRef<HTMLElement | null>(null);
+  
+  // Refs for multiple producto inputs
+  const multipleProductoInputRefs = useRef<Record<number, HTMLInputElement>>({});
+  
+  // Refs for multiple entrada containers
+  const multipleEntradaContainerRefs = useRef<Record<number, HTMLDivElement>>({});
+  
+  // Ref to track scroll position when dropdown opens
+  const dropdownScrollPositionRef = useRef<Record<number, number>>({});
   
   // Estados para formateo de precios/costos
   const [focusedField, setFocusedField] = useState<string | null>(null);
@@ -132,6 +157,20 @@ export default function EntradaFormPage() {
   const handleFieldBlur = (fieldName: string) => {
     setFocusedField(null);
     setInputValues(prev => ({ ...prev, [fieldName]: '' }));
+  };
+
+  const getCantidadStatus = () => {
+    if (!entrada) return null;
+    const cantidadTotal = parseFloat(entrada.cantidad_entrada) || 0;
+    const cantidadActual = parseFloat(entrada.cantidad_restante) || 0;
+    
+    if (cantidadActual === cantidadTotal) {
+      return { color: '#4CAF50', bgColor: isDarkMode ? 'rgba(76, 175, 80, 0.2)' : '#E8F5E9', borderColor: '#4CAF50' };
+    } else if (cantidadActual === 0) {
+      return { color: '#F44336', bgColor: isDarkMode ? 'rgba(244, 67, 54, 0.2)' : '#FFEBEE', borderColor: '#F44336' };
+    } else {
+      return { color: '#FF9800', bgColor: isDarkMode ? 'rgba(255, 152, 0, 0.2)' : '#FFF3E0', borderColor: '#FF9800' };
+    }
   };
   
   const [formData, setFormData] = useState<{
@@ -194,9 +233,22 @@ export default function EntradaFormPage() {
 
   // Effect for handling product search in multiple mode
   useEffect(() => {
+    console.log('[useEffect search] Triggered');
     const timeouts: Record<number, NodeJS.Timeout> = {};
     
     multipleEntradas.forEach((entrada: any) => {
+      // Check if search text actually changed for this entrada
+      const prevSearchText = prevSearchTextsRef.current[entrada.id];
+      const searchTextChanged = prevSearchText !== entrada.productoSearchText;
+      
+      // Only process if search text changed
+      if (!searchTextChanged) {
+        return;
+      }
+      
+      // Update ref
+      prevSearchTextsRef.current[entrada.id] = entrada.productoSearchText;
+      
       // Clear existing timeout for this entrada
       if (timeouts[entrada.id]) {
         clearTimeout(timeouts[entrada.id]);
@@ -221,24 +273,7 @@ export default function EntradaFormPage() {
     return () => {
       Object.values(timeouts).forEach(timeout => clearTimeout(timeout));
     };
-  }, [multipleEntradas, multipleJustSelectedProducto]);
-
-  // Auto-add new empty entrada when last entrada is filled in multiple mode
-  useEffect(() => {
-    if (!isMultipleMode || multipleEntradas.length === 0) return;
-
-    const lastEntrada = multipleEntradas[multipleEntradas.length - 1];
-    
-    // If last entrada has a product, add a new empty one
-    if (lastEntrada.producto && lastEntrada.producto.nombre) {
-      // Check if there's already an empty entrada at the end
-      const hasEmptyEntrada = multipleEntradas.some(e => !e.producto);
-      
-      if (!hasEmptyEntrada) {
-        addNewEntrada();
-      }
-    }
-  }, [multipleEntradas, isMultipleMode]);
+  }, [multipleEntradas.map(e => e.productoSearchText).join(','), multipleJustSelectedProducto]);
 
   const fetchConfig = async () => {
     try {
@@ -307,6 +342,7 @@ export default function EntradaFormPage() {
         tienda: tienda,
       });
       
+      setEntrada(entrada);
       setProductoSearchText((producto?.nombre || '').trimEnd());
     } catch (error) {
       console.error('Error fetching entrada:', error);
@@ -385,6 +421,11 @@ export default function EntradaFormPage() {
   };
 
   const handleMultipleProductoSelect = (id: number, producto: any) => {
+    console.log('[handleMultipleProductoSelect] Selecting product:', id, producto.nombre);
+    
+    // Save the current entrada container ref
+    const currentContainer = multipleEntradaContainerRefs.current[id];
+    
     let costoCup = '';
     let costoUsd = '';
     
@@ -400,6 +441,7 @@ export default function EntradaFormPage() {
       costoUsd = firstTiendaServicio?.costo_usd?.toString() || '';
     }
     
+    console.log('[handleMultipleProductoSelect] Before updateMultipleEntrada calls');
     updateMultipleEntrada(id, 'producto', producto);
     updateMultipleEntrada(id, 'costo_cup', costoCup);
     updateMultipleEntrada(id, 'costo_usd', costoUsd);
@@ -407,6 +449,24 @@ export default function EntradaFormPage() {
     setMultipleShowProductoDropdown(prev => ({ ...prev, [id]: false }));
     setMultipleProductoSearchResults(prev => ({ ...prev, [id]: [] }));
     setMultipleJustSelectedProducto(prev => ({ ...prev, [id]: true }));
+    console.log('[handleMultipleProductoSelect] After state updates, checking auto-add');
+    
+    // Auto-generate new empty form if this is the last entry (same as APK)
+    const lastIndex = multipleEntradas.length - 1;
+    const currentEntryIndex = multipleEntradas.findIndex(e => e.id === id);
+    console.log('[handleMultipleProductoSelect] lastIndex:', lastIndex, 'currentEntryIndex:', currentEntryIndex);
+    if (currentEntryIndex === lastIndex) {
+      console.log('[handleMultipleProductoSelect] Calling addNewEntrada');
+      addNewEntrada();
+      
+      // Scroll to the current container after adding new entrada
+      setTimeout(() => {
+        if (currentContainer) {
+          console.log('[handleMultipleProductoSelect] Scrolling to container');
+          currentContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 100);
+    }
   };
 
   const handleTiendaSelect = (tienda: any) => {
@@ -476,6 +536,91 @@ export default function EntradaFormPage() {
   };
 
   const handleSave = async () => {
+    // Validaciones para modo múltiple
+    if (isMultipleMode) {
+      setIsSaving(true);
+      
+      // Filter out empty entries (without product selected)
+      const validEntradas = multipleEntradas.filter(e => e.producto !== null);
+      
+      if (validEntradas.length === 0) {
+        showToast({ type: 'warning', message: 'Debe agregar al menos un producto' });
+        setIsSaving(false);
+        return;
+      }
+      
+      // Validar cada entrada válida
+      for (let i = 0; i < validEntradas.length; i++) {
+        const entrada = validEntradas[i];
+        if (!entrada.cantidad_entrada || parseFloat(entrada.cantidad_entrada) <= 0) {
+          showToast({ type: 'warning', message: `La cantidad del producto ${i + 1} debe ser mayor que 0` });
+          setIsSaving(false);
+          return;
+        }
+        if (entrada.costo_usd !== '' && parseFloat(entrada.costo_usd) < 0) {
+          showToast({ type: 'warning', message: `El costo USD del producto ${i + 1} debe ser mayor o igual a 0` });
+          setIsSaving(false);
+          return;
+        }
+        if (entrada.costo_cup !== '' && parseFloat(entrada.costo_cup) < 0) {
+          showToast({ type: 'warning', message: `El costo CUP del producto ${i + 1} debe ser mayor o igual a 0` });
+          setIsSaving(false);
+          return;
+        }
+        
+        // Validar fecha de vencimiento
+        if (entrada.producto?.producto?.isVencible && !entrada.fecha_vencimiento) {
+          showToast({ type: 'warning', message: `El producto ${i + 1} requiere fecha de vencimiento` });
+          setIsSaving(false);
+          return;
+        }
+      }
+      
+      // Guardar entradas múltiples
+      try {
+        for (const entrada of validEntradas) {
+          // Get id_servicio_tienda from the product's tienda_servicio
+          const productoTienda = entrada.producto?.tiendas_servicio?.find(
+            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+          );
+          const idServicioTienda = productoTienda?.id_servicio_tienda || entrada.producto?.tiendas_servicio?.[0]?.id_servicio_tienda;
+          
+          if (!idServicioTienda) {
+            showToast({ type: 'error', message: `El producto ${entrada.producto?.nombre} no está disponible en la tienda seleccionada` });
+            setIsSaving(false);
+            return;
+          }
+          
+          const entradaData = {
+            id_servicio_tienda: idServicioTienda,
+            cantidad_entrada: parseFloat(entrada.cantidad_entrada),
+            costo_usd: parseFloat(entrada.costo_usd) || 0,
+            costo_cup: parseFloat(entrada.costo_cup) || 0,
+            precio_usd: parseFloat(entrada.precio_usd) || 0,
+            precio_cup: parseFloat(entrada.precio_cup) || 0,
+            fecha_vencimiento: entrada.fecha_vencimiento || null,
+            nombre_proveedor: formData.nombre_proveedor || null,
+            fecha: formData.fecha,
+            id_usuario: user?.id_usuario,
+          };
+          
+          await createEntrada(entradaData);
+        }
+        
+        showToast({ type: 'success', message: 'Entradas creadas correctamente' });
+        // Wait a moment for the toast to be visible before navigating
+        setTimeout(() => {
+          router.back();
+        }, 500);
+      } catch (error) {
+        console.error('Error saving multiple entradas:', error);
+        showToast({ type: 'error', message: 'Error al guardar las entradas' });
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     // Validaciones para modo fabricación
     if (isFabricacionMode) {
       if (!formData.producto) {
@@ -559,7 +704,10 @@ export default function EntradaFormPage() {
         await createEntrada(entradaData);
         showToast({ type: 'success', message: 'Entrada creada correctamente' });
       }
-      router.back();
+      // Wait a moment for the toast to be visible before navigating
+      setTimeout(() => {
+        router.back();
+      }, 500);
     } catch (error) {
       console.error('Error saving entrada:', error);
       showToast({ type: 'error', message: 'Error al guardar la entrada' });
@@ -637,22 +785,68 @@ export default function EntradaFormPage() {
       };
 
       // Preparar datos de fabricaciones
-      const fabricacionesData = validFabricaciones.map((f: any) => {
+      const fabricacionesData = [];
+      
+      for (const f of validFabricaciones) {
         const insumoTienda = f.producto.tiendas_servicio?.find(
           (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
         );
-        return {
-          id_servicio_tienda_insumo: insumoTienda?.id_servicio_tienda || null,
+        
+        let id_servicio_tienda_insumo = insumoTienda?.id_servicio_tienda;
+
+        // Si no existe relación, crearla
+        if (!insumoTienda) {
+          const productoActualizado = await getProductoById(f.producto.id_servicio);
+          const nuevoProductoTienda = {
+            id_tienda: formData.tienda?.id_tienda,
+            precio_cup: 0,
+            precio_usd: 0,
+            costo_cup: parseFloat(f.costo_insumo_cup) || 0,
+            costo_usd: parseFloat(f.costo_insumo_usd) || 0,
+          };
+
+          const productoTiendaList = [
+            ...(productoActualizado.tiendas_servicio || []).map((ts: any) => ({
+              id_tienda: ts.id_tienda,
+              precio_cup: ts.precio_cup,
+              precio_usd: ts.precio_usd,
+              costo_cup: ts.costo_cup,
+              costo_usd: ts.costo_usd,
+              cantidad_alerta: ts.cantidad_alerta,
+            })),
+            nuevoProductoTienda
+          ];
+          
+          await updateProducto(f.producto.id_servicio, {
+            productoTiendaList: productoTiendaList,
+          });
+
+          const productoActualizado2 = await getProductoById(f.producto.id_servicio);
+          const nuevoProductoTiendaCreado = productoActualizado2.tiendas_servicio?.find(
+            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+          );
+          id_servicio_tienda_insumo = nuevoProductoTiendaCreado?.id_servicio_tienda;
+
+          if (!id_servicio_tienda_insumo) {
+            throw new Error('Error al crear relación producto-tienda para insumo');
+          }
+        }
+
+        fabricacionesData.push({
+          id_servicio_tienda: id_servicio_tienda_insumo,
           cantidad_insumo: parseFloat(f.cantidad_insumo),
           costo_insumo_cup: parseFloat(f.costo_insumo_cup) || 0,
           costo_insumo_usd: parseFloat(f.costo_insumo_usd) || 0,
-        };
-      });
+        });
+      }
 
       // Guardar entrada con fabricaciones
       await createEntradaConFabricacion(entradaData, fabricacionesData);
       showToast({ type: 'success', message: 'Entrada de fabricación creada correctamente' });
-      router.back();
+      // Wait a moment for the toast to be visible before navigating
+      setTimeout(() => {
+        router.back();
+      }, 500);
     } catch (error) {
       console.error('Error saving fabricacion:', error);
       showToast({ type: 'error', message: 'Error al guardar la entrada de fabricación' });
@@ -704,6 +898,7 @@ export default function EntradaFormPage() {
   };
 
   const updateMultipleEntrada = (id: number, field: string, value: any) => {
+    console.log('[updateMultipleEntrada] id:', id, 'field:', field, 'value:', value);
     setMultipleEntradas(prev => prev.map(e => 
       e.id === id ? { ...e, [field]: value } : e
     ));
@@ -881,37 +1076,67 @@ export default function EntradaFormPage() {
     return () => clearTimeout(timeoutId);
   }, [productoSearchText, formData.producto, justSelectedProducto]);
 
-  // Handle gun scanner input
+  // Handle gun scanner input - Event-based approach instead of aggressive polling
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && gunScannerInput.trim()) {
+      // Only process Enter if it comes from the scanner input
+      if (e.key === 'Enter' && gunScannerInput.trim() && document.activeElement === gunScannerInputRef.current) {
         e.preventDefault();
         handleGunScannerCode(gunScannerInput.trim());
         setGunScannerInput('');
       }
     };
 
-    const focusInterval = setInterval(() => {
-      // Solo enfocar el input oculto si no estamos en un input visible
+    // Detect user interaction
+    const handleUserInteractionStart = () => {
+      setIsUserInteracting(true);
+    };
+
+    const handleUserInteractionEnd = () => {
+      // Only focus scanner if user is not in an input field
       const activeElement = document.activeElement;
-      const isInputFocused = activeElement && (
+      const isInInput = activeElement && (
         activeElement.tagName === 'INPUT' ||
         activeElement.tagName === 'TEXTAREA' ||
         activeElement.getAttribute('contenteditable') === 'true'
       );
       
-      if (gunScannerInputRef.current && !isInputFocused && document.activeElement !== gunScannerInputRef.current && !isReadOnly) {
-        gunScannerInputRef.current.focus();
+      if (!isInInput && gunScannerInputRef.current && !isReadOnly) {
+        gunScannerInputRef.current.focus({ preventScroll: true });
       }
-    }, 100);
+    };
 
-    window.addEventListener('keydown', handleKeyDown);
+    // Event listeners to detect user interaction
+    const events = ['mousedown', 'touchstart', 'keydown', 'focusin'];
+    events.forEach(event => {
+      window.addEventListener(event, handleUserInteractionStart, { capture: true });
+    });
+
+    // Detect when user stops interacting (no events for 1000ms)
+    let interactionTimeout: NodeJS.Timeout;
+    const resetInteractionTimer = () => {
+      clearTimeout(interactionTimeout);
+      interactionTimeout = setTimeout(handleUserInteractionEnd, 1000);
+    };
+
+    events.forEach(event => {
+      window.addEventListener(event, resetInteractionTimer, { capture: true });
+    });
+
+    // Initial focus on scanner input
+    if (gunScannerInputRef.current && !isReadOnly) {
+      gunScannerInputRef.current.focus({ preventScroll: true });
+    }
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      clearInterval(focusInterval);
+      events.forEach(event => {
+        window.removeEventListener(event, handleUserInteractionStart, { capture: true });
+        window.removeEventListener(event, resetInteractionTimer, { capture: true });
+      });
+      clearTimeout(interactionTimeout);
     };
-  }, [gunScannerInput, formData.tienda, isMultipleMode, isFabricacionMode, isReadOnly]);
+  }, [gunScannerInput, isReadOnly]);
 
   const handleGunScannerCode = async (code: string) => {
     if (!formData.tienda) {
@@ -1210,7 +1435,10 @@ export default function EntradaFormPage() {
       setIsSaving(true);
       // TODO: Implement API call to save entrada
       showToast({ type: 'success', message: 'Entrada guardada correctamente' });
-      router.back();
+      // Wait a moment for the toast to be visible before navigating
+      setTimeout(() => {
+        router.back();
+      }, 500);
     } catch (error) {
       showToast({ type: 'error', message: 'Error al guardar la entrada' });
     } finally {
@@ -1456,6 +1684,24 @@ export default function EntradaFormPage() {
                     onBlur={() => handleFieldBlur('cantidad_entrada')}
                     disabled={isReadOnly}
                   />
+                  {(isViewMode || isEditMode) && getCantidadStatus() && (
+                    <div className="flex items-center gap-2 mt-2">
+                      <span className="text-sm" style={{ color: colors.outline }}>
+                        Cant. Actual:
+                      </span>
+                      <span
+                        className="px-2 py-1 rounded-full text-xs font-semibold"
+                        style={{ 
+                          backgroundColor: getCantidadStatus()?.bgColor,
+                          color: getCantidadStatus()?.color,
+                          borderColor: getCantidadStatus()?.borderColor,
+                          border: '1px solid'
+                        }}
+                      >
+                        {entrada?.cantidad_restante || 0}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1741,7 +1987,14 @@ export default function EntradaFormPage() {
 
           {/* Multiple Entradas List */}
           {isMultipleMode && multipleEntradas.map((entrada, index) => (
-            <div key={entrada.id} className="mb-4 p-4 rounded-lg" style={{ backgroundColor: colors.background, border: '1px solid ' + colors.outlineVariant }}>
+            <div 
+              key={entrada.id} 
+              ref={(el) => {
+                if (el) multipleEntradaContainerRefs.current[entrada.id] = el;
+              }}
+              className="mb-4 p-4 rounded-lg" 
+              style={{ backgroundColor: colors.background, border: '1px solid ' + colors.outlineVariant }}
+            >
               <div className="flex items-center justify-between mb-3">
                 <h4 className="font-semibold" style={{ color: colors.onSurface }}>
                   Producto {index + 1}
@@ -1774,12 +2027,11 @@ export default function EntradaFormPage() {
                     value={entrada.productoSearchText}
                     onChange={(e) => {
                       updateMultipleEntrada(entrada.id, 'productoSearchText', e.target.value);
-                      handleMultipleProductoSearch(entrada.id, e.target.value);
                     }}
                     disabled={isReadOnly}
                   />
                   {multipleShowProductoDropdown[entrada.id] && !isReadOnly && (
-                    <div className="absolute z-10 w-full mt-1 rounded-lg overflow-hidden max-h-60 overflow-y-auto" style={{ backgroundColor: colors.surface, border: '1px solid ' + colors.outlineVariant }}>
+                    <div className="absolute z-10 w-full mt-1 rounded-lg overflow-hidden" style={{ backgroundColor: colors.surface, border: '1px solid ' + colors.outlineVariant, maxHeight: '300px', overflowY: 'auto' }}>
                       {multipleIsSearchingProductos[entrada.id] ? (
                         <div className="flex items-center justify-center py-4">
                           <div className="w-5 h-5 border-2 border-t-2 rounded-full animate-spin" style={{ borderColor: colors.primary, borderTopColor: 'transparent' }} />
@@ -1788,6 +2040,7 @@ export default function EntradaFormPage() {
                         multipleProductoSearchResults[entrada.id].map((producto, index) => (
                           <button
                             key={producto.id_servicio}
+                            type="button"
                             className="w-full px-4 py-3 text-left hover:bg-black/5 transition-colors"
                             style={{ color: colors.onSurface }}
                             onClick={() => handleMultipleProductoSelect(entrada.id, producto)}
@@ -1898,29 +2151,6 @@ export default function EntradaFormPage() {
                   />
                 </div>
               )}
-
-              {/* Fecha de Entrada */}
-              <div className="mb-3">
-                <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                  Fecha de Entrada
-                </label>
-                <input
-                  type="date"
-                  className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                  style={{ 
-                    backgroundColor: colors.background, 
-                    color: colors.onSurface, 
-                    borderColor: colors.outlineVariant,
-                    colorScheme: isDarkMode ? 'dark' : 'light'
-                  }}
-                  value={entrada.fecha}
-                  onChange={(e) => updateMultipleEntrada(entrada.id, 'fecha', e.target.value)}
-                  onClick={(e) => {
-                    (e.target as HTMLInputElement).showPicker?.();
-                  }}
-                  disabled={isReadOnly}
-                />
-              </div>
             </div>
           ))}
 
@@ -1946,7 +2176,7 @@ export default function EntradaFormPage() {
             <div className="flex items-center gap-2 p-3 rounded-lg mb-4" style={{ backgroundColor: colors.primaryContainer }}>
               <Info size={18} style={{ color: isDarkMode ? colors.primary : '#fff' }} />
               <span className="text-sm" style={{ color: isDarkMode ? colors.primary : '#fff' }}>
-                Total: {multipleEntradas.length} {multipleEntradas.length === 1 ? 'producto' : 'productos'}
+                Total: {multipleEntradas.filter(e => e.producto !== null).length} {multipleEntradas.filter(e => e.producto !== null).length === 1 ? 'producto' : 'productos'}
               </span>
             </div>
           )}
@@ -2242,6 +2472,24 @@ export default function EntradaFormPage() {
                     onBlur={() => handleFieldBlur('cantidad_entrada')}
                     disabled={isReadOnly}
                   />
+                  {(isViewMode || isEditMode) && getCantidadStatus() && (
+                    <div className="flex items-center gap-2 mt-2">
+                      <span className="text-sm" style={{ color: colors.outline }}>
+                        Cant. Actual:
+                      </span>
+                      <span
+                        className="px-2 py-1 rounded-full text-xs font-semibold"
+                        style={{ 
+                          backgroundColor: getCantidadStatus()?.bgColor,
+                          color: getCantidadStatus()?.color,
+                          borderColor: getCantidadStatus()?.borderColor,
+                          border: '1px solid'
+                        }}
+                      >
+                        {entrada?.cantidad_restante || 0}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2739,84 +2987,89 @@ export default function EntradaFormPage() {
                         })()}
                       </span>
                     </div>
+                    <p className="text-xs mt-2" style={{ color: colors.outline }}>
+                      * El costo final se calculará al guardar usando todas las entradas del producto
+                    </p>
                   </div>
                 )}
 
-                {/* Opción 2: Usar costo actual */}
+                {/* Opción 2: Asignar costo de esta entrada directamente */}
                 <button
                   className="w-full rounded-lg px-4 py-3 mb-3 flex items-center gap-3 transition-colors"
                   style={{ 
                     backgroundColor: colors.background, 
-                    border: fabricacionCostOption === 'actual' ? '2px solid ' + colors.primary : '1px solid ' + colors.outlineVariant
+                    border: fabricacionCostOption === 'sumatoria' ? '2px solid ' + colors.primary : '1px solid ' + colors.outlineVariant
                   }}
-                  onClick={() => setFabricacionCostOption('actual')}
+                  onClick={() => setFabricacionCostOption('sumatoria')}
                 >
                   <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ border: '2px solid ' + colors.outline }}>
-                    {fabricacionCostOption === 'actual' && (
+                    {fabricacionCostOption === 'sumatoria' && (
                       <div className="w-3 h-3 rounded-full" style={{ backgroundColor: colors.primary }} />
                     )}
                   </div>
                   <span style={{ color: colors.onSurface }}>
-                    Usar costo actual del producto
+                    Asignar costo de esta entrada directamente al producto
                   </span>
                 </button>
 
-                {/* Opción 3: Ingresar manualmente */}
-                <button
-                  className="w-full rounded-lg px-4 py-3 mb-3 flex items-center gap-3 transition-colors"
-                  style={{ 
-                    backgroundColor: colors.background, 
-                    border: fabricacionCostOption === 'manual' ? '2px solid ' + colors.primary : '1px solid ' + colors.outlineVariant
-                  }}
-                  onClick={() => setFabricacionCostOption('manual')}
-                >
-                  <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ border: '2px solid ' + colors.outline }}>
-                    {fabricacionCostOption === 'manual' && (
-                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: colors.primary }} />
-                    )}
-                  </div>
-                  <span style={{ color: colors.onSurface }}>
-                    Ingresar costo manualmente
-                  </span>
-                </button>
-
-                {fabricacionCostOption === 'manual' && (
-                  <div className="grid grid-cols-2 gap-3 mb-4">
-                    <div>
-                      <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                        Costo CUP
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          color: colors.onSurface, 
-                          borderColor: colors.outlineVariant
-                        }}
-                        placeholder="Costo CUP"
-                        value={fabricacionManualCostCup}
-                        onChange={(e) => setFabricacionManualCostCup(e.target.value)}
-                      />
+                {fabricacionCostOption === 'sumatoria' && (
+                  <div className="p-4 rounded-lg mb-4" style={{ backgroundColor: colors.background, border: '1px solid ' + colors.outlineVariant }}>
+                    <p className="text-sm font-semibold mb-3" style={{ color: colors.onSurface }}>
+                      Costo calculado (sumatoria de insumos)
+                    </p>
+                    <div className="flex justify-between mb-2">
+                      <span style={{ color: colors.outline }}>Costo CUP (viejo):</span>
+                      <span style={{ color: colors.outline }}>
+                        ${(() => {
+                          const productoTiendaCosto = formData.producto?.tiendas_servicio?.find(
+                            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+                          );
+                          const costo = parseFloat(productoTiendaCosto?.costo_cup) || 0;
+                          return costo.toFixed(2);
+                        })()}
+                      </span>
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-2" style={{ color: colors.outline }}>
-                        Costo USD
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        className="w-full rounded-lg px-4 py-3 border focus:outline-none focus:ring-2"
-                        style={{ 
-                          backgroundColor: colors.background, 
-                          color: colors.onSurface, 
-                          borderColor: colors.outlineVariant
-                        }}
-                        placeholder="Costo USD"
-                        value={fabricacionManualCostUsd}
-                        onChange={(e) => setFabricacionManualCostUsd(e.target.value)}
-                      />
+                    <div className="flex justify-between mb-2">
+                      <span style={{ color: colors.outline }}>Costo CUP (nuevo):</span>
+                      <span style={{ color: colors.onSurface, fontWeight: '500' }}>
+                        ${(() => {
+                          const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+                          let costoTotalCup = 0;
+                          validFabricaciones.forEach((f: any) => {
+                            costoTotalCup += (parseFloat(f.cantidad_insumo) || 0) * (parseFloat(f.costo_insumo_cup) || 0);
+                          });
+                          const cantidadProducida = parseFloat(formData.cantidad_entrada) || 1;
+                          const costoPorUnidad = cantidadProducida > 0 ? costoTotalCup / cantidadProducida : 0;
+                          return costoPorUnidad.toFixed(2);
+                        })()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between mb-2">
+                      <span style={{ color: colors.outline }}>Costo USD (viejo):</span>
+                      <span style={{ color: colors.outline }}>
+                        ${(() => {
+                          const productoTiendaCosto = formData.producto?.tiendas_servicio?.find(
+                            (ts: any) => ts.id_tienda === formData.tienda?.id_tienda
+                          );
+                          const costo = parseFloat(productoTiendaCosto?.costo_usd) || 0;
+                          return costo.toFixed(2);
+                        })()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span style={{ color: colors.outline }}>Costo USD (nuevo):</span>
+                      <span style={{ color: colors.onSurface, fontWeight: '500' }}>
+                        ${(() => {
+                          const validFabricaciones = fabricaciones.filter(f => f.producto !== null);
+                          let costoTotalUsd = 0;
+                          validFabricaciones.forEach((f: any) => {
+                            costoTotalUsd += (parseFloat(f.cantidad_insumo) || 0) * (parseFloat(f.costo_insumo_usd) || 0);
+                          });
+                          const cantidadProducida = parseFloat(formData.cantidad_entrada) || 1;
+                          const costoPorUnidad = cantidadProducida > 0 ? costoTotalUsd / cantidadProducida : 0;
+                          return costoPorUnidad.toFixed(2);
+                        })()}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -2827,7 +3080,13 @@ export default function EntradaFormPage() {
               <button
                 className="flex-1 rounded-lg px-4 py-3 transition-colors font-medium"
                 style={{ backgroundColor: colors.outlineVariant, color: colors.outline }}
-                onClick={() => setShowFabricacionCostModal(false)}
+                onClick={() => {
+                  setShowFabricacionCostModal(false);
+                  setModifyProductPrice(false);
+                  setFabricacionCostOption(null);
+                  setFabricacionManualCostCup('');
+                  setFabricacionManualCostUsd('');
+                }}
               >
                 Cancelar
               </button>
@@ -2835,6 +3094,10 @@ export default function EntradaFormPage() {
                 className="flex-1 rounded-lg px-4 py-3 transition-colors font-medium"
                 style={{ backgroundColor: colors.primary, color: '#fff' }}
                 onClick={() => {
+                  if (modifyProductPrice && !fabricacionCostOption) {
+                    showToast({ type: 'warning', message: 'Debe seleccionar una opción de costo' });
+                    return;
+                  }
                   setShowFabricacionCostModal(false);
                   executeSaveFabricacion();
                 }}
@@ -2842,6 +3105,19 @@ export default function EntradaFormPage() {
                 Guardar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Loading Modal */}
+      {isSaving && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="rounded-2xl p-8 max-w-sm w-full shadow-2xl flex flex-col items-center justify-center"
+               style={{ backgroundColor: colors.surface }}>
+            <div className="animate-spin rounded-full h-16 w-16 border-b-2 mb-4" style={{ borderColor: colors.primary, borderTopColor: 'transparent' }}></div>
+            <p className="text-lg font-medium" style={{ color: colors.onSurface }}>
+              {isEditMode ? 'Actualizando entrada...' : 'Creando entrada...'}
+            </p>
           </div>
         </div>
       )}

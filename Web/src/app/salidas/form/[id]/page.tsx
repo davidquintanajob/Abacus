@@ -49,6 +49,7 @@ export default function SalidaFormPage() {
   const [gunScannerInput, setGunScannerInput] = useState('');
   const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
   const [lastScannedTimestamp, setLastScannedTimestamp] = useState<number | null>(null);
+  const [isUserInteracting, setIsUserInteracting] = useState(false);
 
   const isDarkMode = typeof isDark === 'boolean' ? isDark : isDark === 'true';
   const isAdmin = user?.rol === 'Administrador';
@@ -129,6 +130,15 @@ export default function SalidaFormPage() {
       }
     };
 
+    // Detectar interacción del usuario
+    const handleUserInteraction = () => {
+      setIsUserInteracting(true);
+      // Resetear después de 2 segundos de inactividad
+      setTimeout(() => {
+        setIsUserInteracting(false);
+      }, 2000);
+    };
+
     const focusInterval = setInterval(() => {
       const activeElement = document.activeElement;
       const isInputFocused = activeElement && (
@@ -137,18 +147,25 @@ export default function SalidaFormPage() {
         activeElement.getAttribute('contenteditable') === 'true'
       );
       
-      if (gunScannerInputRef.current && !isInputFocused && document.activeElement !== gunScannerInputRef.current && !isReadOnly) {
+      // Solo enfocar si el usuario NO está interactuando con otros campos
+      if (gunScannerInputRef.current && !isUserInteracting && !isInputFocused && document.activeElement !== gunScannerInputRef.current && !isReadOnly) {
         gunScannerInputRef.current.focus();
       }
     }, 100);
 
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('mousedown', handleUserInteraction);
+    window.addEventListener('touchstart', handleUserInteraction);
+    window.addEventListener('keydown', handleUserInteraction);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousedown', handleUserInteraction);
+      window.removeEventListener('touchstart', handleUserInteraction);
+      window.removeEventListener('keydown', handleUserInteraction);
       clearInterval(focusInterval);
     };
-  }, [gunScannerInput, formData.tienda, isReadOnly]);
+  }, [gunScannerInput, formData.tienda, isReadOnly, isUserInteracting]);
 
   const handleGunScannerCode = async (code: string) => {
     if (!formData.tienda) {
