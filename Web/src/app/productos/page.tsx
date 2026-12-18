@@ -970,116 +970,139 @@ export default function ProductosPage() {
       const pageHeight = 297;
       const pageMargin = 10;
       const cols = 4; // Changed from 3 to 4 to match APK
-      const rows = fieldCount <= 5 ? 2 : 1;
       const cellMargin = 5;
       const cellWidth = (pageWidth - pageMargin * 2 - cellMargin * (cols - 1)) / cols;
       
       let currentPage = pdf;
-      let colIndex = 0;
-      let rowIndex = 0;
+      let currentY = pageMargin;
       
-      for (const producto of allProductos) {
-        const codigo = producto.codigos?.[0]?.codigo_barras_ean || 'N/A';
+      // Process products in rows
+      for (let i = 0; i < allProductos.length; i += cols) {
+        // Get products for this row
+        const rowProducts = allProductos.slice(i, i + cols);
         
-        // Calculate content height
-        let contentHeight = 10;
-        
-        if (selectedFields.codigo_qr_barra) {
-          const qrSize = cellWidth * 0.55;
-          contentHeight += qrSize + 8;
-        }
-        
-        // Calculate text height (order: nombre, then other fields in modal order)
-        // The QR/barcode code is shown as an image, not as text
-        const textLines = [];
-        if (selectedFields.nombre) textLines.push({ text: `Nombre: ${producto.nombre}`, isPrice: false });
-        if (selectedFields.categoria) textLines.push({ text: `Categoría: ${producto.categoria || 'N/A'}`, isPrice: false });
-        if (selectedFields.sufijo) textLines.push({ text: `Sufijo: ${producto.producto?.sufijo || producto.sufijo || 'N/A'}`, isPrice: false });
-        if (selectedFields.precio_cup) textLines.push({ text: `Precio: ${parseFloat(getProductPrice(producto)).toFixed(2)} (c/u)`, isPrice: true });
-        if (selectedFields.costo_cup) textLines.push({ text: `Costo: ${parseFloat(getProductCost(producto)).toFixed(2)}`, isPrice: false });
-        if (selectedFields.precio_usd) textLines.push({ text: `Precio: ${parseFloat(getProductPriceUSD(producto)).toFixed(2)} (usd)`, isPrice: true });
-        if (selectedFields.costo_usd) textLines.push({ text: `Costo USD: ${parseFloat(getProductCostUSD(producto)).toFixed(2)}`, isPrice: false });
-        if (selectedFields.nota) textLines.push({ text: `Nota: ${producto.producto?.nota || producto.nota || 'N/A'}`, isPrice: false });
-        if (selectedFields.cantidad) textLines.push({ text: `Cantidad: ${calculateTotalQuantity(producto)}`, isPrice: false });
-        
-        const fontSize = 12;
-        for (let i = 0; i < textLines.length; i++) {
-          const line = textLines[i];
-          const lineFontSize = line.isPrice ? 18 : fontSize;
-          if (line.isPrice && i > 0) {
-            contentHeight += 18;
+        // Calculate cell heights for all products in this row
+        const rowCellHeights = rowProducts.map(producto => {
+          const codigo = producto.codigos?.[0]?.codigo_barras_ean || 'N/A';
+          
+          let contentHeight = 10;
+          
+          if (selectedFields.codigo_qr_barra) {
+            const qrSize = cellWidth * 0.55;
+            contentHeight += qrSize + 8;
           }
-          contentHeight += lineFontSize;
-          if (i < textLines.length - 1) {
-            contentHeight += line.isPrice ? 4 : 2;
+          
+          const textLines = [];
+          if (selectedFields.nombre) textLines.push({ text: `Nombre: ${producto.nombre}`, isPrice: false });
+          if (selectedFields.categoria) textLines.push({ text: `Categoría: ${producto.categoria || 'N/A'}`, isPrice: false });
+          if (selectedFields.sufijo) textLines.push({ text: `Sufijo: ${producto.producto?.sufijo || producto.sufijo || 'N/A'}`, isPrice: false });
+          if (selectedFields.precio_cup) textLines.push({ text: `Precio: ${parseFloat(getProductPrice(producto)).toFixed(2)} (c/u)`, isPrice: true });
+          if (selectedFields.costo_cup) textLines.push({ text: `Costo: ${parseFloat(getProductCost(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.precio_usd) textLines.push({ text: `Precio: ${parseFloat(getProductPriceUSD(producto)).toFixed(2)} (usd)`, isPrice: true });
+          if (selectedFields.costo_usd) textLines.push({ text: `Costo USD: ${parseFloat(getProductCostUSD(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.nota) textLines.push({ text: `Nota: ${producto.producto?.nota || producto.nota || 'N/A'}`, isPrice: false });
+          if (selectedFields.cantidad) textLines.push({ text: `Cantidad: ${calculateTotalQuantity(producto)}`, isPrice: false });
+          
+          const fontSize = 12;
+          for (let j = 0; j < textLines.length; j++) {
+            const line = textLines[j];
+            const lineFontSize = line.isPrice ? 18 : fontSize;
+            if (line.isPrice && j > 0) {
+              contentHeight += 18;
+            }
+            const maxWidth = cellWidth - 10;
+            const splitText = pdf.splitTextToSize(line.text, maxWidth);
+            contentHeight += splitText.length * lineFontSize;
+            if (j < textLines.length - 1) {
+              contentHeight += line.isPrice ? 4 : 2;
+            }
           }
+          
+          return contentHeight + 10;
+        });
+        
+        // Use the maximum height for this row
+        const rowHeight = Math.max(...rowCellHeights);
+        
+        // Check if we need a new page
+        if (currentY + rowHeight > pageHeight - pageMargin) {
+          currentY = pageMargin;
+          currentPage.addPage();
         }
         
-        const cellHeight = contentHeight + 10;
-        
-        // Calculate position (from top of page)
-        const x = pageMargin + colIndex * (cellWidth + cellMargin);
-        const y = pageMargin + rowIndex * cellHeight;
-        
-        // Draw rectangle
-        currentPage.rect(x, y, cellWidth, cellHeight);
-        currentPage.setDrawColor(0, 0, 0);
-        currentPage.setLineWidth(0.5);
-        
-        let textY;
-        
-        if (selectedFields.codigo_qr_barra) {
-          const qrSize = cellWidth * 0.55;
-          const qrDataUrl = await QRCode.toDataURL(codigo, {
-            width: qrSize * 10,
-            margin: 0
-          });
+        // Draw all cells in this row
+        for (let colIndex = 0; colIndex < rowProducts.length; colIndex++) {
+          const producto = rowProducts[colIndex];
+          const codigo = producto.codigos?.[0]?.codigo_barras_ean || 'N/A';
+          const cellHeight = rowCellHeights[colIndex];
           
-          const qrX = x + (cellWidth - qrSize) / 2;
-          const qrY = y + 5;
+          const x = pageMargin + colIndex * (cellWidth + cellMargin);
+          const y = currentY;
           
-          currentPage.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
-          textY = qrY + qrSize + 8;
-        } else {
-          textY = y + 20;
-        }
-        
-        // Draw text with wrapping for long names
-        currentPage.setFont('helvetica', 'bold');
-        
-        for (const line of textLines) {
-          const lineFontSize = line.isPrice ? 18 : fontSize;
-          currentPage.setFontSize(lineFontSize);
+          // Draw rectangle
+          currentPage.rect(x, y, cellWidth, cellHeight);
+          currentPage.setDrawColor(0, 0, 0);
+          currentPage.setLineWidth(0.5);
           
-          // Split text if it's too long for the cell width
-          const maxWidth = cellWidth - 10;
-          const splitText = currentPage.splitTextToSize(line.text, maxWidth);
+          let textY;
           
-          for (const textLine of splitText) {
-            const textWidth = currentPage.getTextWidth(textLine);
-            const textX = x + (cellWidth - textWidth) / 2;
-            currentPage.text(textLine, textX, textY);
-            textY += lineFontSize + 2;
+          if (selectedFields.codigo_qr_barra) {
+            const qrSize = cellWidth * 0.55;
+            const qrDataUrl = await QRCode.toDataURL(codigo, {
+              width: qrSize * 10,
+              margin: 0
+            });
+            
+            const qrX = x + (cellWidth - qrSize) / 2;
+            const qrY = y + 5;
+            
+            currentPage.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+            textY = qrY + qrSize + 8;
+          } else {
+            textY = y + 20;
+          }
+          
+          // Draw text with wrapping for long names
+          currentPage.setFont('helvetica', 'bold');
+          
+          const textLines = [];
+          if (selectedFields.nombre) textLines.push({ text: `Nombre: ${producto.nombre}`, isPrice: false });
+          if (selectedFields.categoria) textLines.push({ text: `Categoría: ${producto.categoria || 'N/A'}`, isPrice: false });
+          if (selectedFields.sufijo) textLines.push({ text: `Sufijo: ${producto.producto?.sufijo || producto.sufijo || 'N/A'}`, isPrice: false });
+          if (selectedFields.precio_cup) textLines.push({ text: `Precio: ${parseFloat(getProductPrice(producto)).toFixed(2)} (c/u)`, isPrice: true });
+          if (selectedFields.costo_cup) textLines.push({ text: `Costo: ${parseFloat(getProductCost(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.precio_usd) textLines.push({ text: `Precio: ${parseFloat(getProductPriceUSD(producto)).toFixed(2)} (usd)`, isPrice: true });
+          if (selectedFields.costo_usd) textLines.push({ text: `Costo USD: ${parseFloat(getProductCostUSD(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.nota) textLines.push({ text: `Nota: ${producto.producto?.nota || producto.nota || 'N/A'}`, isPrice: false });
+          if (selectedFields.cantidad) textLines.push({ text: `Cantidad: ${calculateTotalQuantity(producto)}`, isPrice: false });
+          
+          const fontSize = 12;
+          for (const line of textLines) {
+            const lineFontSize = line.isPrice ? 18 : fontSize;
+            currentPage.setFontSize(lineFontSize);
+            
+            const maxWidth = cellWidth - 10;
+            const splitText = currentPage.splitTextToSize(line.text, maxWidth);
+            
+            for (const textLine of splitText) {
+              const textWidth = currentPage.getTextWidth(textLine);
+              const textX = x + (cellWidth - textWidth) / 2;
+              currentPage.text(textLine, textX, textY);
+              textY += lineFontSize + 2;
+              
+              if (textY > y + cellHeight - 5) break;
+            }
+            
+            const isLastLine = textLines.indexOf(line) === textLines.length - 1;
+            const spacing = isLastLine ? 0 : (line.isPrice ? 4 : 2);
+            textY += spacing;
             
             if (textY > y + cellHeight - 5) break;
           }
-          
-          const isLastLine = textLines.indexOf(line) === textLines.length - 1;
-          const spacing = isLastLine ? 0 : (line.isPrice ? 4 : 2);
-          textY += spacing;
-          
-          if (textY > y + cellHeight - 5) break;
         }
         
-        colIndex++;
-        if (colIndex >= cols) {
-          colIndex = 0;
-          rowIndex++;
-          if (rowIndex >= rows) {
-            rowIndex = 0;
-            currentPage.addPage();
-          }
-        }
+        // Move to next row
+        currentY += rowHeight + cellMargin;
       }
       
       pdf.save(`codigos_qr_${new Date().toISOString().split('T')[0]}.pdf`);
@@ -1124,129 +1147,149 @@ export default function ProductosPage() {
       const pageHeight = 297;
       const pageMargin = 10;
       const cols = 4; // Changed from 3 to 4 to match APK
-      const rows = fieldCount <= 5 ? 2 : 1;
       const cellMargin = 5;
       const cellWidth = (pageWidth - pageMargin * 2 - cellMargin * (cols - 1)) / cols;
       
       let currentPage = pdf;
-      let colIndex = 0;
-      let rowIndex = 0;
+      let currentY = pageMargin;
       
-      for (const producto of allProductos) {
-        const codigo = producto.codigos?.[0]?.codigo_barras_ean || 'N/A';
+      // Process products in rows
+      for (let i = 0; i < allProductos.length; i += cols) {
+        // Get products for this row
+        const rowProducts = allProductos.slice(i, i + cols);
         
-        // Calculate content height
-        let contentHeight = 10;
-        
-        if (selectedFields.codigo_qr_barra) {
-          const barcodeHeight = 30;
-          contentHeight += barcodeHeight + 8;
-        }
-        
-        // Calculate text height (order: nombre, then other fields in modal order)
-        // The QR/barcode code is shown as an image, not as text
-        const textLines = [];
-        if (selectedFields.nombre) textLines.push({ text: `Nombre: ${producto.nombre}`, isPrice: false });
-        if (selectedFields.categoria) textLines.push({ text: `Categoría: ${producto.categoria || 'N/A'}`, isPrice: false });
-        if (selectedFields.sufijo) textLines.push({ text: `Sufijo: ${producto.producto?.sufijo || producto.sufijo || 'N/A'}`, isPrice: false });
-        if (selectedFields.precio_cup) textLines.push({ text: `Precio: ${parseFloat(getProductPrice(producto)).toFixed(2)} (c/u)`, isPrice: true });
-        if (selectedFields.costo_cup) textLines.push({ text: `Costo: ${parseFloat(getProductCost(producto)).toFixed(2)}`, isPrice: false });
-        if (selectedFields.precio_usd) textLines.push({ text: `Precio: ${parseFloat(getProductPriceUSD(producto)).toFixed(2)} (usd)`, isPrice: true });
-        if (selectedFields.costo_usd) textLines.push({ text: `Costo USD: ${parseFloat(getProductCostUSD(producto)).toFixed(2)}`, isPrice: false });
-        if (selectedFields.nota) textLines.push({ text: `Nota: ${producto.producto?.nota || producto.nota || 'N/A'}`, isPrice: false });
-        if (selectedFields.cantidad) textLines.push({ text: `Cantidad: ${calculateTotalQuantity(producto)}`, isPrice: false });
-        
-        const fontSize = 12;
-        for (let i = 0; i < textLines.length; i++) {
-          const line = textLines[i];
-          const lineFontSize = line.isPrice ? 18 : fontSize;
-          if (line.isPrice && i > 0) {
-            contentHeight += 18;
-          }
-          contentHeight += lineFontSize;
-          if (i < textLines.length - 1) {
-            contentHeight += line.isPrice ? 4 : 2;
-          }
-        }
-        
-        const cellHeight = contentHeight + 10;
-        
-        // Calculate position (from top of page)
-        const x = pageMargin + colIndex * (cellWidth + cellMargin);
-        const y = pageMargin + rowIndex * cellHeight;
-        
-        // Draw rectangle
-        currentPage.rect(x, y, cellWidth, cellHeight);
-        currentPage.setDrawColor(0, 0, 0);
-        currentPage.setLineWidth(0.5);
-        
-        let textY;
-        
-        if (selectedFields.codigo_qr_barra) {
-          const barcodeWidth = cellWidth * 0.8;
-          const barcodeHeight = 30;
+        // Calculate cell heights for all products in this row
+        const rowCellHeights = rowProducts.map(producto => {
+          const codigo = producto.codigos?.[0]?.codigo_barras_ean || 'N/A';
           
-          // Create canvas for barcode
-          const canvas = document.createElement('canvas');
-          try {
-            JsBarcode(canvas, codigo, {
-              format: 'CODE128',
-              width: 2,
-              height: 40,
-              displayValue: true,
-              margin: 0
-            });
+          let contentHeight = 10;
+          
+          if (selectedFields.codigo_qr_barra) {
+            const barcodeHeight = 30;
+            contentHeight += barcodeHeight + 8;
+          }
+          
+          const textLines = [];
+          if (selectedFields.nombre) textLines.push({ text: `Nombre: ${producto.nombre}`, isPrice: false });
+          if (selectedFields.categoria) textLines.push({ text: `Categoría: ${producto.categoria || 'N/A'}`, isPrice: false });
+          if (selectedFields.sufijo) textLines.push({ text: `Sufijo: ${producto.producto?.sufijo || producto.sufijo || 'N/A'}`, isPrice: false });
+          if (selectedFields.precio_cup) textLines.push({ text: `Precio: ${parseFloat(getProductPrice(producto)).toFixed(2)} (c/u)`, isPrice: true });
+          if (selectedFields.costo_cup) textLines.push({ text: `Costo: ${parseFloat(getProductCost(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.precio_usd) textLines.push({ text: `Precio: ${parseFloat(getProductPriceUSD(producto)).toFixed(2)} (usd)`, isPrice: true });
+          if (selectedFields.costo_usd) textLines.push({ text: `Costo USD: ${parseFloat(getProductCostUSD(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.nota) textLines.push({ text: `Nota: ${producto.producto?.nota || producto.nota || 'N/A'}`, isPrice: false });
+          if (selectedFields.cantidad) textLines.push({ text: `Cantidad: ${calculateTotalQuantity(producto)}`, isPrice: false });
+          
+          const fontSize = 12;
+          for (let j = 0; j < textLines.length; j++) {
+            const line = textLines[j];
+            const lineFontSize = line.isPrice ? 18 : fontSize;
+            if (line.isPrice && j > 0) {
+              contentHeight += 18;
+            }
+            const maxWidth = cellWidth - 10;
+            const splitText = pdf.splitTextToSize(line.text, maxWidth);
+            contentHeight += splitText.length * lineFontSize;
+            if (j < textLines.length - 1) {
+              contentHeight += line.isPrice ? 4 : 2;
+            }
+          }
+          
+          return contentHeight + 10;
+        });
+        
+        // Use the maximum height for this row
+        const rowHeight = Math.max(...rowCellHeights);
+        
+        // Check if we need a new page
+        if (currentY + rowHeight > pageHeight - pageMargin) {
+          currentY = pageMargin;
+          currentPage.addPage();
+        }
+        
+        // Draw all cells in this row
+        rowProducts.forEach((producto, colIndex) => {
+          const codigo = producto.codigos?.[0]?.codigo_barras_ean || 'N/A';
+          const cellHeight = rowCellHeights[colIndex];
+          
+          const x = pageMargin + colIndex * (cellWidth + cellMargin);
+          const y = currentY;
+          
+          // Draw rectangle
+          currentPage.rect(x, y, cellWidth, cellHeight);
+          currentPage.setDrawColor(0, 0, 0);
+          currentPage.setLineWidth(0.5);
+          
+          let textY;
+          
+          if (selectedFields.codigo_qr_barra) {
+            const barcodeWidth = cellWidth * 0.8;
+            const barcodeHeight = 30;
             
-            const barcodeDataUrl = canvas.toDataURL();
-            const barcodeX = x + (cellWidth - barcodeWidth) / 2;
-            const barcodeY = y + 5;
-            
-            currentPage.addImage(barcodeDataUrl, 'PNG', barcodeX, barcodeY, barcodeWidth, barcodeHeight);
-            textY = barcodeY + barcodeHeight + 8;
-          } catch (e) {
-            // If barcode generation fails, skip it
+            const canvas = document.createElement('canvas');
+            try {
+              JsBarcode(canvas, codigo, {
+                format: 'CODE128',
+                width: 2,
+                height: 40,
+                displayValue: true,
+                margin: 0
+              });
+              
+              const barcodeDataUrl = canvas.toDataURL();
+              const barcodeX = x + (cellWidth - barcodeWidth) / 2;
+              const barcodeY = y + 5;
+              
+              currentPage.addImage(barcodeDataUrl, 'PNG', barcodeX, barcodeY, barcodeWidth, barcodeHeight);
+              textY = barcodeY + barcodeHeight + 8;
+            } catch (e) {
+              textY = y + 20;
+            }
+          } else {
             textY = y + 20;
           }
-        } else {
-          textY = y + 20;
-        }
-        
-        // Draw text with wrapping for long names
-        currentPage.setFont('helvetica', 'bold');
-        
-        for (const line of textLines) {
-          const lineFontSize = line.isPrice ? 18 : fontSize;
-          currentPage.setFontSize(lineFontSize);
           
-          // Split text if it's too long for the cell width
-          const maxWidth = cellWidth - 10;
-          const splitText = currentPage.splitTextToSize(line.text, maxWidth);
+          // Draw text with wrapping for long names
+          currentPage.setFont('helvetica', 'bold');
           
-          for (const textLine of splitText) {
-            const textWidth = currentPage.getTextWidth(textLine);
-            const textX = x + (cellWidth - textWidth) / 2;
-            currentPage.text(textLine, textX, textY);
-            textY += lineFontSize + 2;
+          const textLines = [];
+          if (selectedFields.nombre) textLines.push({ text: `Nombre: ${producto.nombre}`, isPrice: false });
+          if (selectedFields.categoria) textLines.push({ text: `Categoría: ${producto.categoria || 'N/A'}`, isPrice: false });
+          if (selectedFields.sufijo) textLines.push({ text: `Sufijo: ${producto.producto?.sufijo || producto.sufijo || 'N/A'}`, isPrice: false });
+          if (selectedFields.precio_cup) textLines.push({ text: `Precio: ${parseFloat(getProductPrice(producto)).toFixed(2)} (c/u)`, isPrice: true });
+          if (selectedFields.costo_cup) textLines.push({ text: `Costo: ${parseFloat(getProductCost(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.precio_usd) textLines.push({ text: `Precio: ${parseFloat(getProductPriceUSD(producto)).toFixed(2)} (usd)`, isPrice: true });
+          if (selectedFields.costo_usd) textLines.push({ text: `Costo USD: ${parseFloat(getProductCostUSD(producto)).toFixed(2)}`, isPrice: false });
+          if (selectedFields.nota) textLines.push({ text: `Nota: ${producto.producto?.nota || producto.nota || 'N/A'}`, isPrice: false });
+          if (selectedFields.cantidad) textLines.push({ text: `Cantidad: ${calculateTotalQuantity(producto)}`, isPrice: false });
+          
+          const fontSize = 12;
+          for (const line of textLines) {
+            const lineFontSize = line.isPrice ? 18 : fontSize;
+            currentPage.setFontSize(lineFontSize);
+            
+            const maxWidth = cellWidth - 10;
+            const splitText = currentPage.splitTextToSize(line.text, maxWidth);
+            
+            for (const textLine of splitText) {
+              const textWidth = currentPage.getTextWidth(textLine);
+              const textX = x + (cellWidth - textWidth) / 2;
+              currentPage.text(textLine, textX, textY);
+              textY += lineFontSize + 2;
+              
+              if (textY > y + cellHeight - 5) break;
+            }
+            
+            const isLastLine = textLines.indexOf(line) === textLines.length - 1;
+            const spacing = isLastLine ? 0 : (line.isPrice ? 4 : 2);
+            textY += spacing;
             
             if (textY > y + cellHeight - 5) break;
           }
-          
-          const isLastLine = textLines.indexOf(line) === textLines.length - 1;
-          const spacing = isLastLine ? 0 : (line.isPrice ? 4 : 2);
-          textY += spacing;
-          
-          if (textY > y + cellHeight - 5) break;
-        }
+        });
         
-        colIndex++;
-        if (colIndex >= cols) {
-          colIndex = 0;
-          rowIndex++;
-          if (rowIndex >= rows) {
-            rowIndex = 0;
-            currentPage.addPage();
-          }
-        }
+        // Move to next row
+        currentY += rowHeight + cellMargin;
       }
       
       pdf.save(`codigos_barra_${new Date().toISOString().split('T')[0]}.pdf`);
